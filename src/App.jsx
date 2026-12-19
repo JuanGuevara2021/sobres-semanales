@@ -382,6 +382,21 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
   const [pendingDelete, setPendingDelete] = useState(null);
   const [editingGasto, setEditingGasto] = useState(null);
   const [filtro, setFiltro] = useState("todos");
+  const [prefillUrl, setPrefillUrl] = useState(null);
+
+  // Si la app llega con ?monto=150&sobre=comida&nota=tacos (desde el widget), abre el formulario ya lleno
+  useEffect(() => {
+    if (!sobres.length) return; // espera a que carguen los sobres
+    const p = new URLSearchParams(window.location.search);
+    const monto = parseFloat(p.get("monto"));
+    if (!monto || monto <= 0) return;
+    const norm = (t) => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    const sobre = sobres.find((s) => norm(s.nombre) === norm(p.get("sobre")));
+    setPrefillUrl({ monto, sobre_id: sobre?.id, categoria: sobre?.categoria_default, nota: (p.get("nota") || "").slice(0, 200) });
+    setShowForm(true);
+    logEvento("form_gasto_abierto", { origen: "widget" });
+    window.history.replaceState(null, "", window.location.pathname); // que no se reabra al recargar
+  }, [sobres]);
 
   const hoy = new Date();
   const viewedWS = toStr(addDays(weekStartOf(hoy), offset * 7));
@@ -595,7 +610,7 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
         </div>
       ))}
 
-      {showForm && <GastoForm sobres={sobres} tarjetas={tarjetas} viewedWS={viewedWS} isCurrent={isCurrent} onAdd={onAdd} onClose={() => setShowForm(false)} />}
+      {showForm && <GastoForm sobres={sobres} tarjetas={tarjetas} viewedWS={viewedWS} isCurrent={isCurrent} onAdd={onAdd} prefill={prefillUrl} onClose={() => { setShowForm(false); setPrefillUrl(null); }} />}
       {editingGasto && <GastoForm
         sobres={sobres} tarjetas={tarjetas} viewedWS={viewedWS} isCurrent={isCurrent}
         onEdit={onEditGasto} onClose={() => setEditingGasto(null)}
