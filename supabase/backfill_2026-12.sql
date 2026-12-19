@@ -32,7 +32,7 @@ SELECT
   (SELECT s.id FROM sobres s WHERE s.cuenta_id = cta.cuenta_id AND s.nombre = v.sobre AND s.activo),
   v.fecha::date,
   v.monto::numeric,
-  v.medio,
+  v.medio::medio_pago_t,  -- medio_pago es ENUM, no text: sin el cast truena entero
   (SELECT t.id FROM tarjetas t WHERE t.cuenta_id = cta.cuenta_id AND t.nombre ILIKE v.tarjeta AND t.activo LIMIT 1),
   v.categoria,
   v.nota
@@ -89,10 +89,9 @@ FROM cta, (VALUES
   ('2026-11-13', 'Comida fuera',     400.00, 'credito', '%vive%', 'comida_fuera','Fast food Pepsicenter'),
   ('2026-11-13', 'Comida fuera',     200.00, 'credito', '%vive%', 'comida_fuera','Fast food Pepsicenter'),
   ('2026-11-15', 'Despensa',         214.41, 'credito', '%vive%', 'casa',        'Walmart Jimenez Cantu'),
-  -- Promoda va FUERA DE SOBRES: es una compra grande e irregular, igual que la
-  -- renta o los pagos de tarjeta. Si la metes a "Ropa y caprichos" (300/sem) el
-  -- sobre queda en -8,500 y el Ahorro paga el rescate completo al cerrar.
-  ('2026-11-15',  NULL,             8813.00, 'credito', '%vive%', 'ropa',        'Promoda Portal Tultitlan (pago diferido)'),
+  -- Promoda ($8,813 del 15-nov) NO va aqui: Juan confirmo que la promocion
+  -- arranca en marzo a 3 MSI, asi que es un plan a meses, no un gasto de
+  -- noviembre. Va en compras_msi cuando carguemos los 17 planes reales.
 
   -- ---------- AMEX ---------------------------------------------------------
   ('2026-11-07', 'Comida fuera',     225.00, 'credito', '%amex%', 'comida_fuera',  'Antojitos Iztapalapa'),
@@ -113,6 +112,6 @@ WHERE fecha = '2026-11-25' AND monto = 2107 AND nota ILIKE '%amex%';
 COMMIT;
 
 -- ---------- VERIFICACION (corre esto despues del COMMIT) -------------------
--- Deben salir 48 filas nuevas y ningun tarjeta_id en NULL para los credito.
+-- APLICADO 2026-12-19: 47 filas insertadas (391 gastos en total). Deben salir 47 filas y ningun tarjeta_id en NULL para los credito.
 -- SELECT fecha, monto, medio_pago, categoria, nota, tarjeta_id
 -- FROM gastos WHERE creado_en > now() - interval '10 minutes' ORDER BY fecha;
