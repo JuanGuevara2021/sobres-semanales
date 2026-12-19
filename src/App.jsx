@@ -384,7 +384,7 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
   const [filtro, setFiltro] = useState("todos");
   const [prefillUrl, setPrefillUrl] = useState(null);
 
-  // Si la app llega con ?monto=150&sobre=comida&nota=tacos (desde el widget), abre el formulario ya lleno
+  // Si la app llega con ?monto=150&sobre=comida&nota=tacos&medio=debito (desde el widget), abre el formulario ya lleno
   useEffect(() => {
     if (!sobres.length) return; // espera a que carguen los sobres
     const p = new URLSearchParams(window.location.search);
@@ -392,7 +392,8 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
     if (!monto || monto <= 0) return;
     const norm = (t) => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
     const sobre = sobres.find((s) => norm(s.nombre) === norm(p.get("sobre")));
-    setPrefillUrl({ monto, sobre_id: sobre?.id, categoria: sobre?.categoria_default, nota: (p.get("nota") || "").slice(0, 200) });
+    const medio = norm(p.get("medio"));
+    setPrefillUrl({ monto, sobre_id: sobre?.id, categoria: sobre?.categoria_default, nota: (p.get("nota") || "").slice(0, 200), medio_pago: MEDIOS.includes(medio) ? medio : undefined });
     setShowForm(true);
     logEvento("form_gasto_abierto", { origen: "widget" });
     window.history.replaceState(null, "", window.location.pathname); // que no se reabra al recargar
