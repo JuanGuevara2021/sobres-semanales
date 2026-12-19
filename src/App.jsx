@@ -1966,7 +1966,7 @@ function SettingsPanel({ tema, onChangeTema, fondoCustom, onChangeFondo, onClose
         </>)}
 
         <p className="text-xs font-bold mb-2 mt-5" style={{ color: "var(--ink-soft)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Datos</p>
-        <button onClick={() => exportGastosCSV(gastos, sobres)} className="w-full flex items-center gap-3 rounded-xl px-3 py-3 mb-2" style={{ background: "var(--paper)", border: "1px solid var(--line)" }}>
+        <button onClick={() => exportGastosCSV(gastos, sobres, tarjetas)} className="w-full flex items-center gap-3 rounded-xl px-3 py-3 mb-2" style={{ background: "var(--paper)", border: "1px solid var(--line)" }}>
           <span className="text-lg">📊</span>
           <div className="text-left flex-1">
             <div className="text-sm font-semibold" style={{ color: "var(--ink)" }}>Exportar gastos a CSV</div>

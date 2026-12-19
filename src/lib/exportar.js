@@ -2,16 +2,27 @@
    en el navegador descarga el archivo. */
 const IS_NATIVE = typeof window !== "undefined" && window.Capacitor?.isNativePlatform?.();
 
-export async function exportGastosCSV(gastos, sobres) {
+/* Logica pura, separada de la descarga para poder probarla. */
+export function construirCSV(gastos, sobres, tarjetas = []) {
   const sobreMap = {};
-  sobres.forEach((s) => { sobreMap[s.id] = s.nombre; });
-  const header = "Fecha,Monto,Sobre,Categoria,Medio de pago,Nota";
-  const rows = gastos.map((g) => {
+  (sobres || []).forEach((s) => { sobreMap[s.id] = s.nombre; });
+  /* Sin la columna de tarjeta, todos los gastos a credito dicen solo "credito" y es
+     imposible cruzarlos contra el estado de cuenta de cada tarjeta. */
+  const tarjetaMap = {};
+  (tarjetas || []).forEach((t) => { tarjetaMap[t.id] = t.nombre; });
+
+  const header = "Fecha,Monto,Sobre,Categoria,Medio de pago,Tarjeta,Nota";
+  const rows = (gastos || []).map((g) => {
     const sobre = g.sobre_id ? (sobreMap[g.sobre_id] || "") : "Fuera de sobres";
+    const tarjeta = g.tarjeta_id ? (tarjetaMap[g.tarjeta_id] || "") : "";
     const nota = (g.nota || "").replace(/"/g, '""');
-    return `${g.fecha},${g.monto},"${sobre}","${g.categoria || ""}","${g.medio_pago || ""}","${nota}"`;
+    return `${g.fecha},${g.monto},"${sobre}","${g.categoria || ""}","${g.medio_pago || ""}","${tarjeta}","${nota}"`;
   });
-  const csv = [header, ...rows].join("\n");
+  return [header, ...rows].join("\n");
+}
+
+export async function exportGastosCSV(gastos, sobres, tarjetas = []) {
+  const csv = construirCSV(gastos, sobres, tarjetas);
   const filename = `sobres-semanales-gastos-${new Date().toISOString().slice(0, 10)}.csv`;
 
   if (IS_NATIVE) {
@@ -21,21 +32,19 @@ export async function exportGastosCSV(gastos, sobres) {
       const result = await Filesystem.writeFile({ path: filename, data: btoa("﻿" + csv), directory: Directory.Cache });
       await Share.share({ title: filename, url: result.uri });
     } catch {
-      const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      descargar(csv, filename);
     }
   } else {
-    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    descargar(csv, filename);
   }
+}
+
+function descargar(csv, filename) {
+  const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
