@@ -181,10 +181,18 @@ function reservaDeSobres({ sobres, gastos, periodo, hoy, weekOf }) {
   return restanteSemana + (semanal / 7) * despues;
 }
 
-export function calcularQuincena({ sueldo, dia1 = 15, dia2 = 30, gastos = [], pagos = [], tarjetas = [], msi = [], sobres = [], weekOf, diaInicioSemana = 6, hoy = new Date() }) {
-  const total = num(sueldo);
+export function calcularQuincena({ sueldo, dia1 = 15, dia2 = 30, gastos = [], ingresos = [], pagos = [], tarjetas = [], msi = [], sobres = [], weekOf, diaInicioSemana = 6, hoy = new Date() }) {
+  const sueldoBase = num(sueldo);
   const periodo = periodoQuincena(hoy, dia1, dia2);
   const delPeriodo = gastos.filter((g) => g.fecha >= periodo.inicio && g.fecha <= periodo.fin);
+
+  /* Dinero que ENTRA aparte del sueldo: aguinaldo, un prestamo, un reembolso.
+     Sin esto el "te queda" miente cada vez que no todo viene de la nomina. */
+  const ingresosDelPeriodo = ingresos
+    .filter((i) => i.fecha >= periodo.inicio && i.fecha <= periodo.fin)
+    .sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
+  const extra = ingresosDelPeriodo.reduce((a, i) => a + num(i.monto), 0);
+  const total = sueldoBase + extra;
 
   // --- lo que ya salio (y lo cargado a credito, que no sale de este sueldo) ---
   const nombresPagos = new Set(pagos.map((p) => p.nombre));
@@ -234,7 +242,15 @@ export function calcularQuincena({ sueldo, dia1 = 15, dia2 = 30, gastos = [], pa
   ].filter((p) => p.monto > 0.005).map((p) => ({ ...p, pct: pct(p.monto) }));
 
   return {
-    periodo, sueldo: total, salidas, aCredito, diarioPorCategoria,
+    periodo,
+    sueldo: sueldoBase,          // solo la nomina
+    extra,                       // aguinaldo, prestamos, reembolsos
+    ingresos: ingresosDelPeriodo,
+    disponible: total,           // sueldo + extra: el pastel real de la quincena
+    salidas, aCredito, diarioPorCategoria,
+    /* Todo lo que gastaste, credito incluido. No es flujo de efectivo (lo de
+       credito sale al pagar la tarjeta) pero responde "cuanto gaste de verdad". */
+    gastoTotal: salidas.total + aCredito,
     compromisos: compromisos.map((c) => ({ ...c, pct: pct(c.monto) })),
     porPagar, disponibleHoy, teQueda, reservaSobres, libre, partes,
   };

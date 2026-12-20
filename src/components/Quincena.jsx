@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useCuenta } from "../contexts/CuentaContext";
-import { fromStr, MESES } from "../lib/config";
+import { fromStr, toStr, MESES } from "../lib/config";
 
 /* ============================================================
    Quincena: cuanto queda del sueldo, ya descontados los gastos
@@ -65,10 +65,10 @@ export function QuincenaCard({ q, onAbrir }) {
           <div className="num text-2xl font-bold" style={{ color: q.teQueda < 0 ? "var(--red)" : "var(--ink)" }}>{money(Math.round(q.teQueda))}</div>
         </div>
         <div className="text-[11px] text-right pb-1" style={{ color: "var(--ink-soft)" }}>
-          de {money(q.sueldo)}
+          de {money(q.disponible)}
         </div>
       </div>
-      <div className="mt-2"><Barra partes={q.partes} sueldo={q.sueldo} alto={8} /></div>
+      <div className="mt-2"><Barra partes={q.partes} sueldo={q.disponible} alto={8} /></div>
       <div className="flex items-center justify-between gap-2 mt-2 text-[11px]" style={{ color: "var(--ink-soft)" }}>
         <span>Ya salió <span className="num font-semibold">{money(Math.round(q.salidas.total))}</span></span>
         <span>Por pagar <span className="num font-semibold">{money(Math.round(q.porPagar.total))}</span></span>
@@ -95,6 +95,12 @@ export function QuincenaInvitacion({ onConfigurar, onOcultar }) {
   );
 }
 
+const TIPO_INGRESO = {
+  extra: "Ingreso extra",
+  prestamo: "Préstamo",
+  reembolso: "Reembolso",
+};
+
 const ESTADO = {
   pagado: { txt: "Pagado", color: "var(--green)" },
   pendiente: { txt: "Pendiente", color: "var(--amber)" },
@@ -111,11 +117,71 @@ function Renglon({ etiqueta, monto, signo = "", fuerte = false, color }) {
   );
 }
 
+/* ---------- Form para registrar dinero que entro ---------- */
+function IngresoForm({ onGuardar, onCerrar, hoy }) {
+  const [monto, setMonto] = useState("");
+  const [concepto, setConcepto] = useState("");
+  const [tipo, setTipo] = useState("extra");
+  const [fecha, setFecha] = useState(hoy);
+  const [msg, setMsg] = useState("");
+  const [guardando, setGuardando] = useState(false);
+
+  const guardar = async () => {
+    const m = parseFloat(monto);
+    if (isNaN(m) || m <= 0) return setMsg("Pon un monto mayor a cero.");
+    if (!concepto.trim()) return setMsg("Dile de qué fue.");
+    setGuardando(true);
+    try {
+      await onGuardar({ fecha, monto: m, concepto: concepto.trim(), tipo });
+      onCerrar();
+    } catch (err) {
+      setMsg(err.message || "No se pudo guardar.");
+      setGuardando(false);
+    }
+  };
+
+  return (
+    <div className="sobre-card p-4 mt-2">
+      <div className="flex gap-1.5 mb-3">
+        {Object.entries(TIPO_INGRESO).map(([v, l]) => (
+          <button key={v} onClick={() => setTipo(v)}
+            className="text-xs font-semibold py-1.5 px-2.5 rounded-xl flex-1"
+            style={tipo === v
+              ? { background: "var(--green)", color: "#fff" }
+              : { background: "var(--paper)", color: "var(--ink)", border: "1px solid var(--line)" }}>
+            {l}
+          </button>
+        ))}
+      </div>
+      <input value={concepto} onChange={(e) => setConcepto(e.target.value)} placeholder="¿De qué fue? (aguinaldo, me prestaron…)"
+        className="w-full text-sm rounded-xl px-3 py-2.5 mb-2"
+        style={{ background: "var(--paper)", border: "1px solid var(--line)", color: "var(--ink)" }} />
+      <div className="flex gap-2 mb-2">
+        <input value={monto} onChange={(e) => setMonto(e.target.value)} type="number" inputMode="decimal" placeholder="Monto"
+          className="num flex-1 min-w-0 text-sm rounded-xl px-3 py-2.5"
+          style={{ background: "var(--paper)", border: "1px solid var(--line)", color: "var(--ink)" }} />
+        <input value={fecha} onChange={(e) => setFecha(e.target.value)} type="date"
+          className="num text-sm rounded-xl px-3 py-2.5"
+          style={{ background: "var(--paper)", border: "1px solid var(--line)", color: "var(--ink)" }} />
+      </div>
+      {msg && <div className="text-xs mb-2" style={{ color: "var(--red)" }}>{msg}</div>}
+      <div className="flex gap-2">
+        <button onClick={guardar} disabled={guardando} className="flex-1 text-xs font-bold py-2.5 md3-btn-tonal"
+          style={{ background: "var(--green)", color: "#fff", opacity: guardando ? 0.6 : 1 }}>
+          {guardando ? "Guardando…" : "Guardar"}
+        </button>
+        <button onClick={onCerrar} className="text-xs font-semibold py-2.5 px-4" style={{ color: "var(--ink-soft)" }}>Cancelar</button>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- Detalle a pantalla completa ---------- */
-export function QuincenaDetalle({ q, onClose, onConfigurar }) {
+export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDeleteIngreso }) {
+  const [agregando, setAgregando] = useState(false);
   const { money, fmtDia, catLabel, catColor } = useCuenta();
   const { periodo } = q;
-  const usado = q.sueldo > 0 ? (q.salidas.total + q.porPagar.total) / q.sueldo : 0;
+  const usado = q.disponible > 0 ? (q.salidas.total + q.porPagar.total) / q.disponible : 0;
   const titulo = "text-xs font-bold mb-2 mt-5";
   const tituloStyle = { color: "var(--ink-soft)", textTransform: "uppercase", letterSpacing: "0.05em" };
 
@@ -133,6 +199,7 @@ export function QuincenaDetalle({ q, onClose, onConfigurar }) {
         {/* Resumen: la cuenta completa, de arriba hacia abajo */}
         <div className="sobre-card p-4">
           <Renglon etiqueta="Tu sueldo" monto={q.sueldo} />
+          {q.extra > 0 && <Renglon etiqueta="Entró aparte" monto={q.extra} signo="+ " color="var(--green)" />}
           <Renglon etiqueta="Ya salió" monto={q.salidas.total} signo="− " />
           <Renglon etiqueta="Por pagar esta quincena" monto={q.porPagar.total} signo="− " />
           <div className="my-1" style={{ borderTop: "1px solid var(--line)" }} />
@@ -150,10 +217,54 @@ export function QuincenaDetalle({ q, onClose, onConfigurar }) {
           </div>
         </div>
 
+        {/* Dinero que entro aparte del sueldo */}
+        <div className="flex items-baseline justify-between gap-2 mt-5 mb-2">
+          <p className="text-xs font-bold" style={tituloStyle}>Entró aparte del sueldo</p>
+          {onAddIngreso && !agregando && (
+            <button onClick={() => setAgregando(true)} className="text-xs font-bold" style={{ color: "var(--green)" }}>+ Agregar</button>
+          )}
+        </div>
+        {q.ingresos.length === 0 && !agregando && (
+          <div className="text-sm rounded-xl px-3 py-3" style={{ background: "var(--card)", color: "var(--ink-soft)", border: "1px solid var(--line)" }}>
+            Nada aparte del sueldo. Si te cayó un aguinaldo, te prestaron o te reembolsaron algo, agrégalo aquí para que el número de arriba sea real.
+          </div>
+        )}
+        {q.ingresos.length > 0 && (
+          <div className="sobre-card p-4 space-y-2.5">
+            {q.ingresos.map((i) => (
+              <div key={i.id} className="flex items-baseline justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm truncate" style={{ color: "var(--ink)" }}>{i.concepto}</div>
+                  <div className="text-[11px]" style={{ color: "var(--ink-soft)" }}>{fmtDia(i.fecha)} · {TIPO_INGRESO[i.tipo] || i.tipo}</div>
+                </div>
+                <div className="flex items-baseline gap-2 shrink-0">
+                  <span className="num text-sm font-bold" style={{ color: "var(--green)" }}>+ {money(Math.round(i.monto))}</span>
+                  {onDeleteIngreso && (
+                    <button onClick={() => onDeleteIngreso(i.id)} aria-label={`Borrar ${i.concepto}`}
+                      className="text-xs px-1" style={{ color: "var(--ink-soft)" }}>✕</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {agregando && onAddIngreso && (
+          <IngresoForm onGuardar={onAddIngreso} onCerrar={() => setAgregando(false)} hoy={toStr(new Date())} />
+        )}
+
+        {/* Cuanto gastaste de verdad, credito incluido */}
+        {q.aCredito > 0 && (
+          <div className="text-xs mt-3 rounded-xl px-3 py-2.5" style={{ background: "var(--card)", border: "1px solid var(--line)", color: "var(--ink-soft)" }}>
+            Gastaste <b style={{ color: "var(--ink)" }}>{money(Math.round(q.gastoTotal))}</b> en total.
+            De eso, <b style={{ color: "var(--ink)" }}>{money(Math.round(q.aCredito))}</b> fue a crédito: ya lo gastaste,
+            pero el dinero sale cuando pagues la tarjeta.
+          </div>
+        )}
+
         {/* A donde se va el sueldo */}
         <p className={titulo} style={tituloStyle}>A dónde se va tu sueldo</p>
         <div className="sobre-card p-4">
-          <Barra partes={q.partes} sueldo={q.sueldo} alto={14} />
+          <Barra partes={q.partes} sueldo={q.disponible} alto={14} />
           <div className="mt-3 space-y-2">
             {q.partes.map((p) => (
               <div key={p.clave} className="flex items-center gap-2">
@@ -217,7 +328,7 @@ export function QuincenaDetalle({ q, onClose, onConfigurar }) {
                   <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: catColor[d.categoria] || "var(--ink-soft)" }} />
                   <span className="text-sm flex-1 min-w-0 truncate" style={{ color: "var(--ink)" }}>{catLabel[d.categoria] || d.categoria}</span>
                   <span className="num text-sm font-semibold" style={{ color: "var(--ink)" }}>{money(Math.round(d.monto))}</span>
-                  <span className="num text-xs w-9 text-right" style={{ color: "var(--ink-soft)" }}>{pctTxt(q.sueldo > 0 ? d.monto / q.sueldo : 0)}</span>
+                  <span className="num text-xs w-9 text-right" style={{ color: "var(--ink-soft)" }}>{pctTxt(q.disponible > 0 ? d.monto / q.disponible : 0)}</span>
                 </div>
               ))}
             </div>

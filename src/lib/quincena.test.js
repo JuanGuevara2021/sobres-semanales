@@ -203,3 +203,63 @@ describe("calcularQuincena", () => {
     expect(vacio.partes).toEqual([{ clave: "libre", etiqueta: "Libre", monto: 10000, grupo: "libre", pct: 1 }]);
   });
 });
+
+/* ============================================================
+   Ingresos: dinero que entra aparte del sueldo.
+   Sin esto, un aguinaldo o un prestamo hacian que "te queda"
+   mintiera por el monto completo que entro.
+   ============================================================ */
+const ingreso = (over = {}) => ({ id: Math.random().toString(36).slice(2), fecha: "2026-11-17", monto: 5000, concepto: "Aguinaldo", tipo: "extra", ...over });
+
+describe("calcularQuincena · ingresos", () => {
+  it("sin ingresos, disponible es solo el sueldo", () => {
+    const q = calcularQuincena({ ...BASE });
+    expect(q.extra).toBe(0);
+    expect(q.disponible).toBe(20000);
+    expect(q.sueldo).toBe(20000);
+    expect(q.ingresos).toEqual([]);
+  });
+
+  it("un aguinaldo sube lo disponible y lo que te queda", () => {
+    const sin = calcularQuincena({ ...BASE });
+    const con = calcularQuincena({ ...BASE, ingresos: [ingreso({ monto: 13261.52 })] });
+    expect(con.extra).toBeCloseTo(13261.52, 6);
+    expect(con.disponible).toBeCloseTo(33261.52, 6);
+    expect(con.sueldo).toBe(20000);
+    expect(con.teQueda).toBeCloseTo(sin.teQueda + 13261.52, 6);
+  });
+
+  it("solo cuenta los ingresos que caen dentro de la quincena", () => {
+    const q = calcularQuincena({ ...BASE, ingresos: [
+      ingreso({ monto: 1000, fecha: "2026-11-17" }),   // dentro (15–29 nov)
+      ingreso({ monto: 9999, fecha: "2026-11-14" }),   // antes
+      ingreso({ monto: 8888, fecha: "2026-12-02" }),   // despues
+    ] });
+    expect(q.extra).toBe(1000);
+    expect(q.ingresos).toHaveLength(1);
+  });
+
+  it("suma varios ingresos de tipos distintos", () => {
+    const q = calcularQuincena({ ...BASE, ingresos: [
+      ingreso({ monto: 8000, tipo: "prestamo", concepto: "Mi hermana" }),
+      ingreso({ monto: 700, tipo: "reembolso", concepto: "Companeros" }),
+    ] });
+    expect(q.extra).toBe(8700);
+    expect(q.ingresos).toHaveLength(2);
+  });
+
+  it("un ingreso puede sacar del rojo una quincena negativa", () => {
+    const corto = calcularQuincena({ ...BASE, sueldo: 5000 });
+    expect(corto.teQueda).toBeLessThan(0);
+    const rescatada = calcularQuincena({ ...BASE, sueldo: 5000, ingresos: [ingreso({ monto: 10000 })] });
+    expect(rescatada.teQueda).toBeCloseTo(corto.teQueda + 10000, 6);
+    expect(rescatada.teQueda).toBeGreaterThan(0);
+  });
+
+  it("gastoTotal incluye el credito; salidas.total no", () => {
+    const q = calcularQuincena({ ...BASE, gastos: [...GASTOS, gasto({ fecha: "2026-11-17", monto: 3000, medio_pago: "credito", categoria: "ropa" })] });
+    expect(q.aCredito).toBeGreaterThanOrEqual(3000);
+    expect(q.gastoTotal).toBeCloseTo(q.salidas.total + q.aCredito, 6);
+    expect(q.salidas.total).toBeLessThan(q.gastoTotal);
+  });
+});

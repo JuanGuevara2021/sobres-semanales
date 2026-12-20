@@ -2025,6 +2025,7 @@ function AppMain() {
   const [cierres, setCierres] = useState([]);
   const [pagos, setPagos] = useState([]);
   const [msi, setMsi] = useState([]);
+  const [ingresos, setIngresos] = useState([]);
   const [tarjetas, setTarjetas] = useState([]);
   const [presupSemanal, setPresupSemanal] = useState(3000);
   const [inicioSobres, setInicioSobres] = useState(toStr(new Date()));
@@ -2051,7 +2052,7 @@ function AppMain() {
 
   const cargarDatos = useCallback(async () => {
     if (!cuentaId) return;
-    const [sobresRes, gastosRes, cierresRes, pagosRes, msiRes, tarjetasRes, cuentaRes] = await Promise.all([
+    const [sobresRes, gastosRes, cierresRes, pagosRes, msiRes, tarjetasRes, cuentaRes, ingresosRes] = await Promise.all([
       supabase.from("sobres").select("*").eq("cuenta_id", cuentaId).eq("activo", true).order("orden"),
       supabase.from("gastos").select("*").eq("cuenta_id", cuentaId).order("fecha", { ascending: false }),
       supabase.from("cierres").select("*").eq("cuenta_id", cuentaId).order("semana", { ascending: false }),
@@ -2059,10 +2060,12 @@ function AppMain() {
       supabase.from("compras_msi").select("*").eq("cuenta_id", cuentaId).order("fecha_compra", { ascending: false }),
       supabase.from("tarjetas").select("*").eq("cuenta_id", cuentaId).order("nombre"),
       supabase.from("cuentas").select("presupuesto_semanal, inicio_sobres").eq("id", cuentaId).single(),
+      supabase.from("ingresos").select("*").eq("cuenta_id", cuentaId).order("fecha", { ascending: false }),
     ]);
     if (sobresRes.error || gastosRes.error || cierresRes.error) { setErr("Error cargando datos."); setLoading(false); return; }
     setSobres(sobresRes.data || []); setGastos(gastosRes.data || []); setCierres(cierresRes.data || []);
     setPagos(pagosRes.data || []); setMsi(msiRes.data || []); setTarjetas(tarjetasRes.data || []);
+    setIngresos(ingresosRes.data || []);
     if (cuentaRes.data) {
       setPresupSemanal(Number(cuentaRes.data.presupuesto_semanal) || 3000);
       if (cuentaRes.data.inicio_sobres) setInicioSobres(cuentaRes.data.inicio_sobres);
@@ -2090,8 +2093,8 @@ function AppMain() {
   }, [cuentaId]);
 
   const quincena = useMemo(() => (quincenaCfg
-    ? calcularQuincena({ sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, gastos, pagos, tarjetas, msi, sobres, weekOf, diaInicioSemana: diaInicio })
-    : null), [quincenaCfg, gastos, pagos, tarjetas, msi, sobres, weekOf, diaInicio]);
+    ? calcularQuincena({ sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, gastos, ingresos, pagos, tarjetas, msi, sobres, weekOf, diaInicioSemana: diaInicio })
+    : null), [quincenaCfg, gastos, ingresos, pagos, tarjetas, msi, sobres, weekOf, diaInicio]);
 
   // si se desactiva la quincena estando en el detalle, no dejar la vista colgada
   useEffect(() => { if (quincenaVista === "detalle" && !quincena) setQuincenaVista(null); }, [quincenaVista, quincena]);
@@ -2188,6 +2191,22 @@ function AppMain() {
     if (id) { const { error } = await supabase.from("compras_msi").update(datos).eq("id", id); if (error) throw error; setMsi((prev) => prev.map((m) => (m.id === id ? { ...m, ...datos } : m))); }
     else { const { data, error } = await supabase.from("compras_msi").insert({ ...datos, cuenta_id: cuentaId }).select().single(); if (error) throw error; setMsi((prev) => [...prev, data]); }
   };
+  /* Ingresos: dinero que entra aparte del sueldo (aguinaldo, prestamo, reembolso) */
+  const addIngreso = async ({ fecha, monto, concepto, tipo }) => {
+    const { data, error } = await supabase.from("ingresos")
+      .insert({ cuenta_id: cuentaId, usuario_id: perfil.user_id, fecha, monto, concepto, tipo })
+      .select().single();
+    if (error) throw error;
+    setIngresos((prev) => [data, ...prev]);
+    logEvento("ingreso_registrado", { tipo });
+  };
+
+  const deleteIngreso = async (id) => {
+    const { error } = await supabase.from("ingresos").delete().eq("id", id);
+    if (error) throw error;
+    setIngresos((prev) => prev.filter((i) => i.id !== id));
+  };
+
   const deleteMSI = async (id) => { const { error } = await supabase.from("compras_msi").update({ activo: false }).eq("id", id); if (error) throw error; setMsi((prev) => prev.map((m) => m.id === id ? { ...m, activo: false } : m)); };
 
   const saveTarjeta = async ({ id, ...datos }) => {
@@ -2345,7 +2364,7 @@ function AppMain() {
 
       {showPagoForm && <GastoForm sobres={sobres} tarjetas={tarjetas} viewedWS={viewedWS} isCurrent={true} onAdd={confirmarPago} onClose={() => setShowPagoForm(null)} prefill={showPagoForm} />}
       {showSettings && <SettingsPanel tema={tema} onChangeTema={cambiarTema} fondoCustom={fondoCustom} onChangeFondo={cambiarFondo} onClose={() => setShowSettings(false)} gastos={gastos} sobres={sobres} pagos={pagos} tarjetas={tarjetas} quincenaCfg={quincenaCfg} onQuincena={() => { setShowSettings(false); setQuincenaVista("config"); }} />}
-      {quincenaVista === "detalle" && quincena && <QuincenaDetalle q={quincena} onClose={() => setQuincenaVista(null)} onConfigurar={() => setQuincenaVista("config:detalle")} />}
+      {quincenaVista === "detalle" && quincena && <QuincenaDetalle q={quincena} onClose={() => setQuincenaVista(null)} onConfigurar={() => setQuincenaVista("config:detalle")} onAddIngreso={addIngreso} onDeleteIngreso={deleteIngreso} />}
       {quincenaVista?.startsWith("config") && <QuincenaConfig cfg={quincenaCfg} onSave={saveQuincena} onClose={() => setQuincenaVista((v) => (v === "config:detalle" ? "detalle" : null))} />}
 
       <PilarTransicion transicion={showTransicion} onContinuar={() => {
