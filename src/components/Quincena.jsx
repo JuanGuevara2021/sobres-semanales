@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useCuenta } from "../contexts/CuentaContext";
 import { fromStr, toStr, MESES } from "../lib/config";
 import { proyeccionQuincena } from "../lib/quincena";
+import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ReferenceLine, ResponsiveContainer } from "recharts";
 
 /* ============================================================
    Quincena: cuanto queda del sueldo, ya descontados los gastos
@@ -37,6 +38,12 @@ function rango(inicio, fin) {
 }
 
 const cobroTxt = (dias) => (dias === 0 ? "Cobras hoy" : dias === 1 ? "Cobras mañana" : `Cobras en ${dias} días`);
+
+/* "15 dic" — cabe en el eje de la grafica sin encimarse */
+function etiquetaCorta(inicio) {
+  const a = fromStr(inicio);
+  return `${a.getDate()} ${MESES[a.getMonth()].slice(0, 3).toLowerCase()}`;
+}
 
 /* Barra apilada: cada pedazo del sueldo con su color. Si lo comprometido
    rebasa el sueldo, la barra se escala para que quepa todo. */
@@ -178,11 +185,27 @@ function IngresoForm({ onGuardar, onCerrar, hoy }) {
 }
 
 /* ---------- Detalle a pantalla completa ---------- */
-export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDeleteIngreso, historial = [] }) {
+export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDeleteIngreso, historial = [], pronostico = null }) {
   const [agregando, setAgregando] = useState(false);
   const proy = proyeccionQuincena(q);
-  // escala de las barras del historial: la quincena mas extrema manda
-  const topeHist = Math.max(...historial.map((h) => Math.abs(h.teQueda)), 1);
+
+  /* Una sola serie: las quincenas pasadas (mas vieja primero) seguidas de
+     las que vienen. El futuro se pinta translucido para que no se lea como
+     dato cerrado. */
+  const serie = [
+    ...[...historial].reverse().map((h) => ({
+      etiqueta: etiquetaCorta(h.inicio, h.fin),
+      monto: Math.round(h.teQueda),
+      futuro: false,
+      actual: h.actual,
+    })),
+    ...(pronostico?.quincenas || []).map((f) => ({
+      etiqueta: etiquetaCorta(f.inicio, f.fin),
+      monto: Math.round(f.teQuedaria),
+      futuro: true,
+      actual: false,
+    })),
+  ];
   const { money, fmtDia, catLabel, catColor } = useCuenta();
   const { periodo } = q;
   const usado = q.disponible > 0 ? (q.salidas.total + q.porPagar.total) / q.disponible : 0;
@@ -371,34 +394,83 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
           </div>
         )}
 
-        {/* Historial: como te ha ido en las quincenas pasadas */}
+        {/* Historial + pronostico, en una sola grafica */}
+        {serie.length > 1 && (
+          <>
+            <p className={titulo} style={tituloStyle}>Cómo te ha ido y qué viene</p>
+            <div className="sobre-card p-4">
+              <ResponsiveContainer width="100%" height={190}>
+                <BarChart data={serie} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+                  <XAxis dataKey="etiqueta" tick={{ fontSize: 10, fill: "var(--ink-soft)" }} axisLine={false} tickLine={false} interval={0} />
+                  <YAxis tick={{ fontSize: 10, fill: "var(--ink-soft)" }} axisLine={false} tickLine={false} width={46}
+                    tickFormatter={(v) => (Math.abs(v) >= 1000 ? `${v < 0 ? "−" : ""}$${Math.abs(v / 1000).toFixed(0)}k` : `$${v}`)} />
+                  <ReferenceLine y={0} stroke="var(--ink-soft)" strokeDasharray="3 3" />
+                  <Tooltip
+                    cursor={{ fill: "color-mix(in srgb, var(--ink) 6%, transparent)" }}
+                    contentStyle={{ background: "var(--card)", border: "1px solid var(--line)", borderRadius: 12, fontSize: 12 }}
+                    labelStyle={{ color: "var(--ink-soft)" }}
+                    formatter={(v, _n, p) => [money(v), p.payload.futuro ? "Estimado" : "Te quedó"]} />
+                  <Bar dataKey="monto" radius={[4, 4, 0, 0]}>
+                    {serie.map((s, i) => (
+                      <Cell key={i}
+                        fill={s.monto < 0 ? "var(--red)" : "var(--green)"}
+                        fillOpacity={s.futuro ? 0.35 : s.actual ? 1 : 0.8}
+                        stroke={s.futuro ? (s.monto < 0 ? "var(--red)" : "var(--green)") : "none"}
+                        strokeDasharray={s.futuro ? "3 2" : undefined} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+              <div className="text-[11px] mt-1" style={{ color: "var(--ink-soft)" }}>
+                Las barras rayadas son estimados: sueldo menos tus pagos fijos y tu ritmo de gasto. No cuentan ingresos extra.
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Detalle de las quincenas que vienen */}
+        {pronostico?.quincenas?.length > 0 && (
+          <>
+            <p className={titulo} style={tituloStyle}>Las que vienen</p>
+            <div className="space-y-2">
+              {pronostico.quincenas.map((f) => (
+                <div key={f.inicio} className="rounded-xl px-3 py-3" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-sm font-semibold" style={{ color: "var(--ink)" }}>{rango(f.inicio, f.fin)}</span>
+                    <span className="num text-lg font-bold" style={{ color: f.teQuedaria < 0 ? "var(--red)" : "var(--green)" }}>
+                      {money(Math.round(f.teQuedaria))}
+                    </span>
+                  </div>
+                  <div className="text-[11px] mt-1" style={{ color: "var(--ink-soft)" }}>
+                    Sueldo <span className="num">{money(f.sueldo)}</span> · pagos fijos <span className="num">{money(Math.round(f.fijos))}</span> ·
+                    gasto estimado <span className="num">{money(Math.round(f.variable))}</span>
+                  </div>
+                </div>
+              ))}
+              <div className="text-[11px]" style={{ color: "var(--ink-soft)" }}>
+                El gasto estimado sale de tu ritmo de los últimos {pronostico.ventanaDias} días: <span className="num">{money(Math.round(pronostico.ritmoDiario))}</span> al día.
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Historial en numeros */}
         {historial.length > 1 && (
           <>
             <p className={titulo} style={tituloStyle}>Quincenas anteriores</p>
-            <div className="sobre-card p-4 space-y-3">
+            <div className="sobre-card p-4 space-y-2">
               {historial.map((h) => (
-                  <div key={h.inicio}>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm" style={{ color: "var(--ink)", fontWeight: h.actual ? 700 : 400 }}>
-                        {rango(h.inicio, h.fin)}{h.actual ? " · en curso" : ""}
-                      </span>
-                      <span className="num text-sm font-bold" style={{ color: h.teQueda < 0 ? "var(--red)" : "var(--green)" }}>
-                        {money(Math.round(h.teQueda))}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "var(--line)" }}>
-                        <div style={{
-                          width: `${Math.min(100, (Math.abs(h.teQueda) / topeHist) * 100)}%`,
-                          height: "100%",
-                          background: h.teQueda < 0 ? "var(--red)" : "var(--green)",
-                        }} />
-                      </div>
-                      <span className="text-[11px] shrink-0" style={{ color: "var(--ink-soft)" }}>
-                        gastó <span className="num">{money(Math.round(h.gastado))}</span> · {h.n} {h.n === 1 ? "mov" : "movs"}
-                      </span>
-                    </div>
-                  </div>
+                <div key={h.inicio} className="flex items-baseline justify-between gap-2">
+                  <span className="text-sm min-w-0 truncate" style={{ color: "var(--ink)", fontWeight: h.actual ? 700 : 400 }}>
+                    {rango(h.inicio, h.fin)}{h.actual ? " · en curso" : ""}
+                  </span>
+                  <span className="text-[11px] shrink-0" style={{ color: "var(--ink-soft)" }}>
+                    gastó <span className="num">{money(Math.round(h.gastado))}</span>
+                  </span>
+                  <span className="num text-sm font-bold shrink-0 w-20 text-right" style={{ color: h.teQueda < 0 ? "var(--red)" : "var(--green)" }}>
+                    {money(Math.round(h.teQueda))}
+                  </span>
+                </div>
               ))}
               <div className="text-[11px] pt-1" style={{ color: "var(--ink-soft)" }}>
                 El monto de la derecha es lo que te quedó: sueldo más lo que entró, menos lo que salió del banco.

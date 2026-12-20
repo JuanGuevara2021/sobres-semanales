@@ -6,7 +6,7 @@ import { toStr, fromStr, addDays, MESES, DIAS, DIAS_INICIO_OPTIONS, COLORES_CATE
 import { calcularCierres } from "./lib/cierres";
 import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI } from "./lib/pagos";
 import { logEvento } from "./lib/eventos";
-import { calcularQuincena, historialQuincenas } from "./lib/quincena";
+import { calcularQuincena, historialQuincenas, pronosticoQuincenas } from "./lib/quincena";
 import { leerQuincenaLocal, cargarQuincenaCfg, guardarQuincenaCfg, invitacionOculta, ocultarInvitacion } from "./lib/quincenaConfig";
 import { QuincenaCard, QuincenaInvitacion, QuincenaDetalle, QuincenaConfig } from "./components/Quincena";
 import Login, { NuevaPassword } from "./components/Login";
@@ -2100,6 +2100,10 @@ function AppMain() {
     ? historialQuincenas({ gastos, ingresos, sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, limite: 6 })
     : []), [quincenaCfg, gastos, ingresos]);
 
+  const pronosticoQ = useMemo(() => (quincenaCfg
+    ? pronosticoQuincenas({ gastos, pagos, tarjetas, msi, sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, weekOf, diaInicioSemana: diaInicio, cuantas: 2 })
+    : null), [quincenaCfg, gastos, pagos, tarjetas, msi, weekOf, diaInicio]);
+
   // si se desactiva la quincena estando en el detalle, no dejar la vista colgada
   useEffect(() => { if (quincenaVista === "detalle" && !quincena) setQuincenaVista(null); }, [quincenaVista, quincena]);
 
@@ -2368,7 +2372,7 @@ function AppMain() {
 
       {showPagoForm && <GastoForm sobres={sobres} tarjetas={tarjetas} viewedWS={viewedWS} isCurrent={true} onAdd={confirmarPago} onClose={() => setShowPagoForm(null)} prefill={showPagoForm} />}
       {showSettings && <SettingsPanel tema={tema} onChangeTema={cambiarTema} fondoCustom={fondoCustom} onChangeFondo={cambiarFondo} onClose={() => setShowSettings(false)} gastos={gastos} sobres={sobres} pagos={pagos} tarjetas={tarjetas} quincenaCfg={quincenaCfg} onQuincena={() => { setShowSettings(false); setQuincenaVista("config"); }} />}
-      {quincenaVista === "detalle" && quincena && <QuincenaDetalle q={quincena} onClose={() => setQuincenaVista(null)} onConfigurar={() => setQuincenaVista("config:detalle")} onAddIngreso={addIngreso} onDeleteIngreso={deleteIngreso} historial={historialQ} />}
+      {quincenaVista === "detalle" && quincena && <QuincenaDetalle q={quincena} onClose={() => setQuincenaVista(null)} onConfigurar={() => setQuincenaVista("config:detalle")} onAddIngreso={addIngreso} onDeleteIngreso={deleteIngreso} historial={historialQ} pronostico={pronosticoQ} />}
       {quincenaVista?.startsWith("config") && <QuincenaConfig cfg={quincenaCfg} onSave={saveQuincena} onClose={() => setQuincenaVista((v) => (v === "config:detalle" ? "detalle" : null))} />}
 
       <PilarTransicion transicion={showTransicion} onContinuar={() => {

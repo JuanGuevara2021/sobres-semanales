@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { periodoQuincena, fechaDia, cicloQueSePaga, compromisosQuincena, calcularQuincena, proyeccionQuincena, historialQuincenas } from "./quincena";
-import { createWeekHelpers, toStr } from "./config";
+import { periodoQuincena, fechaDia, cicloQueSePaga, compromisosQuincena, calcularQuincena, proyeccionQuincena, historialQuincenas, pronosticoQuincenas } from "./quincena";
+import { createWeekHelpers, toStr, fromStr } from "./config";
 
 /* "Hoy" fijo: miercoles 2026-11-18. Semana sabado-viernes → la actual
    empieza el sabado 2026-11-14. Con cobro los dias 15 y 30 la quincena
@@ -234,6 +234,50 @@ describe("proyeccionQuincena", () => {
     const p = proyeccionQuincena(ultimo);
     expect(Number.isFinite(p.limiteDiario)).toBe(true);
     expect(Number.isFinite(p.estimadoFinal)).toBe(true);
+  });
+});
+
+describe("pronosticoQuincenas", () => {
+  const ARGS = { gastos: GASTOS, pagos: PAGOS, tarjetas: [TARJETA], msi: MSI, sueldo: 20000, weekOf, hoy: HOY };
+
+  it("devuelve las quincenas que pidas, todas despues de la actual", () => {
+    const p = pronosticoQuincenas({ ...ARGS, cuantas: 2 });
+    expect(p.quincenas).toHaveLength(2);
+    const actual = periodoQuincena(HOY, 15, 30);
+    expect(p.quincenas[0].inicio).toBe(actual.siguienteCobro);
+    expect(p.quincenas[0].inicio > actual.inicio).toBe(true);
+    expect(p.quincenas[1].inicio > p.quincenas[0].inicio).toBe(true);
+  });
+
+  it("no deja huecos ni traslapes entre una quincena y la siguiente", () => {
+    const p = pronosticoQuincenas({ ...ARGS, cuantas: 3 });
+    for (let i = 1; i < p.quincenas.length; i++) {
+      expect(p.quincenas[i].inicio).toBe(toStr(new Date(fromStr(p.quincenas[i - 1].fin).getTime() + 86400000)));
+    }
+  });
+
+  it("el ritmo ignora credito y pagos de tarjeta", () => {
+    const sucio = [...GASTOS,
+      gasto({ fecha: "2026-11-16", monto: 50000, medio_pago: "credito" }),
+      gasto({ fecha: "2026-11-16", monto: 90000, medio_pago: "debito", categoria: "tarjetas", nota: "Pago BBVA" }),
+    ];
+    expect(pronosticoQuincenas({ ...ARGS, gastos: sucio }).ritmoDiario)
+      .toBeCloseTo(pronosticoQuincenas({ ...ARGS }).ritmoDiario, 6);
+  });
+
+  it("teQuedaria = sueldo - fijos - variable", () => {
+    const p = pronosticoQuincenas({ ...ARGS });
+    for (const q of p.quincenas) {
+      expect(q.teQuedaria).toBeCloseTo(q.sueldo - q.fijos - q.variable, 6);
+      expect(q.variable).toBeCloseTo(p.ritmoDiario * q.dias, 6);
+    }
+  });
+
+  it("sin historial de gasto el ritmo es cero y solo pesan los fijos", () => {
+    const p = pronosticoQuincenas({ ...ARGS, gastos: [] });
+    expect(p.ritmoDiario).toBe(0);
+    expect(p.quincenas[0].variable).toBe(0);
+    expect(p.quincenas[0].teQuedaria).toBeCloseTo(20000 - p.quincenas[0].fijos, 6);
   });
 });
 
