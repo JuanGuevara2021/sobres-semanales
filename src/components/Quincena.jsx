@@ -244,156 +244,6 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
           </div>
         </div>
 
-        {/* Al ritmo que vas: con cuanto cierras */}
-        {proy.restantes > 0 && (
-          <>
-            <p className={titulo} style={tituloStyle}>Si sigues a este ritmo</p>
-            <div className="sobre-card p-4">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-sm" style={{ color: "var(--ink-soft)" }}>Cierras la quincena con</span>
-                <span className="num text-2xl font-bold" style={{ color: proy.estimadoFinal < 0 ? "var(--red)" : "var(--green)" }}>
-                  {money(Math.round(proy.estimadoFinal))}
-                </span>
-              </div>
-              <div className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>
-                Llevas <span className="num font-semibold">{money(Math.round(proy.ritmo))}</span> al día en {proy.transcurridos} {proy.transcurridos === 1 ? "día" : "días"};
-                a ese paso te faltan <span className="num font-semibold">{money(Math.round(proy.porGastar))}</span> por gastar en los {proy.restantes} que quedan.
-              </div>
-              <div className="my-2.5" style={{ borderTop: "1px solid var(--line)" }} />
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-sm font-bold" style={{ color: "var(--ink)" }}>Puedes gastar al día</span>
-                <span className="num text-lg font-bold" style={{ color: proy.limiteDiario < 0 ? "var(--red)" : "var(--ink)" }}>
-                  {money(Math.round(proy.limiteDiario))}
-                </span>
-              </div>
-              <div className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>
-                {proy.limiteDiario < 0
-                  ? "Ya no queda para repartir: lo comprometido rebasa tu dinero."
-                  : proy.ritmo > proy.limiteDiario
-                    ? `Vas gastando ${money(Math.round(proy.ritmo - proy.limiteDiario))} más al día de lo que te alcanza.`
-                    : "Vas dentro de lo que te alcanza."}
-              </div>
-            </div>
-          </>
-        )}
-
-        {/* Dinero que entro aparte del sueldo */}
-        <div className="flex items-baseline justify-between gap-2 mt-5 mb-2">
-          <p className="text-xs font-bold" style={tituloStyle}>Entró aparte del sueldo</p>
-          {onAddIngreso && !agregando && (
-            <button onClick={() => setAgregando(true)} className="text-xs font-bold" style={{ color: "var(--green)" }}>+ Agregar</button>
-          )}
-        </div>
-        {q.ingresos.length === 0 && !agregando && (
-          <div className="text-sm rounded-xl px-3 py-3" style={{ background: "var(--card)", color: "var(--ink-soft)", border: "1px solid var(--line)" }}>
-            Nada aparte del sueldo. Si te cayó un aguinaldo, te prestaron o te reembolsaron algo, agrégalo aquí para que el número de arriba sea real.
-          </div>
-        )}
-        {q.ingresos.length > 0 && (
-          <div className="sobre-card p-4 space-y-2.5">
-            {q.ingresos.map((i) => (
-              <div key={i.id} className="flex items-baseline justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-sm truncate" style={{ color: "var(--ink)" }}>{i.concepto}</div>
-                  <div className="text-[11px]" style={{ color: "var(--ink-soft)" }}>{fmtDia(i.fecha)} · {TIPO_INGRESO[i.tipo] || i.tipo}</div>
-                </div>
-                <div className="flex items-baseline gap-2 shrink-0">
-                  <span className="num text-sm font-bold" style={{ color: "var(--green)" }}>+ {money(Math.round(i.monto))}</span>
-                  {onDeleteIngreso && (
-                    <button onClick={() => onDeleteIngreso(i.id)} aria-label={`Borrar ${i.concepto}`}
-                      className="text-xs px-1" style={{ color: "var(--ink-soft)" }}>✕</button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {agregando && onAddIngreso && (
-          <IngresoForm onGuardar={onAddIngreso} onCerrar={() => setAgregando(false)} hoy={toStr(new Date())} />
-        )}
-
-        {/* A donde se va el sueldo */}
-        <p className={titulo} style={tituloStyle}>A dónde se va tu sueldo</p>
-        <div className="sobre-card p-4">
-          <Barra partes={q.partes} sueldo={q.disponible} alto={14} />
-          <div className="mt-3 space-y-2">
-            {q.partes.map((p) => (
-              <div key={p.clave} className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: COLOR[p.clave] }} />
-                <span className="text-sm flex-1 min-w-0 truncate" style={{ color: "var(--ink)" }}>{p.etiqueta}</span>
-                <span className="num text-sm font-semibold" style={{ color: "var(--ink)" }}>{money(Math.round(p.monto))}</span>
-                <span className="num text-xs w-9 text-right" style={{ color: "var(--ink-soft)" }}>{pctTxt(p.pct)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Pagos fijos y tarjetas de la quincena */}
-        <p className={titulo} style={tituloStyle}>Pagos de esta quincena</p>
-        {q.compromisos.length === 0 && (
-          <div className="text-sm rounded-xl px-3 py-3" style={{ background: "var(--card)", color: "var(--ink-soft)", border: "1px solid var(--line)" }}>
-            No hay pagos fijos ni de tarjeta con fecha en esta quincena. Agrégalos en la pestaña Pagos.
-          </div>
-        )}
-        <div className="space-y-2">
-          {q.compromisos.map((c) => {
-            const est = ESTADO[c.estado];
-            return (
-              <div key={`${c.tipo}-${c.id}-${c.fecha}`} className="rounded-xl px-3 py-2.5" style={{ background: "var(--card)", border: "1px solid var(--line)", opacity: c.estado === "pagado" ? 0.7 : 1 }}>
-                <div className="flex items-center gap-2">
-                  <span className="text-base shrink-0">{c.tipo === "tarjeta" ? "💳" : "🔔"}</span>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold truncate" style={{ color: "var(--ink)" }}>{c.nombre}</div>
-                    <div className="text-[11px]" style={{ color: "var(--ink-soft)" }}>
-                      {fmtDia(c.fecha)}
-                      {c.aCredito ? " · se carga a tu tarjeta" : c.monto > 0 ? ` · ${pctTxt(c.pct)} de tu sueldo` : ""}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="num text-sm font-bold" style={{ color: "var(--ink)" }}>{money(Math.round(c.monto))}</div>
-                    <div className="text-[10px] font-bold" style={{ color: est.color }}>{est.txt}</div>
-                  </div>
-                </div>
-                {c.detalle && c.estado !== "pagado" && (c.detalle.msi > 0 || c.detalle.compras > 0) && (
-                  <div className="text-[11px] mt-1 pl-7" style={{ color: "var(--ink-soft)" }}>
-                    Estimado: meses sin intereses {money(Math.round(c.detalle.msi))} + compras del corte {money(Math.round(c.detalle.compras))}
-                  </div>
-                )}
-                {c.tipo === "tarjeta" && c.estado !== "pagado" && c.monto === 0 && (
-                  <div className="text-[11px] mt-1 pl-7" style={{ color: "var(--ink-soft)" }}>
-                    Sin compras registradas para este corte.
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Gasto del dia a dia por categoria */}
-        {q.diarioPorCategoria.length > 0 && (
-          <>
-            <p className={titulo} style={tituloStyle}>Gastos del día a día</p>
-            <div className="sobre-card p-4 space-y-2">
-              {q.diarioPorCategoria.map((d) => (
-                <div key={d.categoria} className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: catColor[d.categoria] || "var(--ink-soft)" }} />
-                  <span className="text-sm flex-1 min-w-0 truncate" style={{ color: "var(--ink)" }}>{catLabel[d.categoria] || d.categoria}</span>
-                  <span className="num text-sm font-semibold" style={{ color: "var(--ink)" }}>{money(Math.round(d.monto))}</span>
-                  <span className="num text-xs w-9 text-right" style={{ color: "var(--ink-soft)" }}>{pctTxt(q.disponible > 0 ? d.monto / q.disponible : 0)}</span>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-
-        {(q.aCredito > 0 || q.porPagar.aCredito > 0) && (
-          <div className="text-xs rounded-xl px-3 py-2.5 mt-4" style={{ background: "color-mix(in srgb, var(--amber) 14%, var(--card))", color: "var(--ink)" }}>
-            💳 {q.aCredito > 0 && <>Gastaste <span className="num font-bold">{money(Math.round(q.gastoTotal))}</span> en total, de los cuales <span className="num font-bold">{money(Math.round(q.aCredito))}</span> fueron a crédito. </>}
-            {q.porPagar.aCredito > 0 && <>Faltan <span className="num font-bold">{money(Math.round(q.porPagar.aCredito))}</span> de pagos fijos que se cobran a la tarjeta. </>}
-            Eso no baja este sueldo: sale cuando pagues la tarjeta.
-          </div>
-        )}
-
         {/* Historial + pronostico, en una sola grafica */}
         {serie.length > 1 && (
           <>
@@ -452,6 +302,156 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
               </div>
             </div>
           </>
+        )}
+
+        {/* A donde se va el sueldo */}
+        <p className={titulo} style={tituloStyle}>A dónde se va tu sueldo</p>
+        <div className="sobre-card p-4">
+          <Barra partes={q.partes} sueldo={q.disponible} alto={14} />
+          <div className="mt-3 space-y-2">
+            {q.partes.map((p) => (
+              <div key={p.clave} className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: COLOR[p.clave] }} />
+                <span className="text-sm flex-1 min-w-0 truncate" style={{ color: "var(--ink)" }}>{p.etiqueta}</span>
+                <span className="num text-sm font-semibold" style={{ color: "var(--ink)" }}>{money(Math.round(p.monto))}</span>
+                <span className="num text-xs w-9 text-right" style={{ color: "var(--ink-soft)" }}>{pctTxt(p.pct)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Gasto del dia a dia por categoria */}
+        {q.diarioPorCategoria.length > 0 && (
+          <>
+            <p className={titulo} style={tituloStyle}>Gastos del día a día</p>
+            <div className="sobre-card p-4 space-y-2">
+              {q.diarioPorCategoria.map((d) => (
+                <div key={d.categoria} className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: catColor[d.categoria] || "var(--ink-soft)" }} />
+                  <span className="text-sm flex-1 min-w-0 truncate" style={{ color: "var(--ink)" }}>{catLabel[d.categoria] || d.categoria}</span>
+                  <span className="num text-sm font-semibold" style={{ color: "var(--ink)" }}>{money(Math.round(d.monto))}</span>
+                  <span className="num text-xs w-9 text-right" style={{ color: "var(--ink-soft)" }}>{pctTxt(q.disponible > 0 ? d.monto / q.disponible : 0)}</span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        {(q.aCredito > 0 || q.porPagar.aCredito > 0) && (
+          <div className="text-xs rounded-xl px-3 py-2.5 mt-4" style={{ background: "color-mix(in srgb, var(--amber) 14%, var(--card))", color: "var(--ink)" }}>
+            💳 {q.aCredito > 0 && <>Gastaste <span className="num font-bold">{money(Math.round(q.gastoTotal))}</span> en total, de los cuales <span className="num font-bold">{money(Math.round(q.aCredito))}</span> fueron a crédito. </>}
+            {q.porPagar.aCredito > 0 && <>Faltan <span className="num font-bold">{money(Math.round(q.porPagar.aCredito))}</span> de pagos fijos que se cobran a la tarjeta. </>}
+            Eso no baja este sueldo: sale cuando pagues la tarjeta.
+          </div>
+        )}
+
+        {/* Al ritmo que vas: con cuanto cierras */}
+        {proy.restantes > 0 && (
+          <>
+            <p className={titulo} style={tituloStyle}>Si sigues a este ritmo</p>
+            <div className="sobre-card p-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm" style={{ color: "var(--ink-soft)" }}>Cierras la quincena con</span>
+                <span className="num text-2xl font-bold" style={{ color: proy.estimadoFinal < 0 ? "var(--red)" : "var(--green)" }}>
+                  {money(Math.round(proy.estimadoFinal))}
+                </span>
+              </div>
+              <div className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>
+                Llevas <span className="num font-semibold">{money(Math.round(proy.ritmo))}</span> al día en {proy.transcurridos} {proy.transcurridos === 1 ? "día" : "días"};
+                a ese paso te faltan <span className="num font-semibold">{money(Math.round(proy.porGastar))}</span> por gastar en los {proy.restantes} que quedan.
+              </div>
+              <div className="my-2.5" style={{ borderTop: "1px solid var(--line)" }} />
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-bold" style={{ color: "var(--ink)" }}>Puedes gastar al día</span>
+                <span className="num text-lg font-bold" style={{ color: proy.limiteDiario < 0 ? "var(--red)" : "var(--ink)" }}>
+                  {money(Math.round(proy.limiteDiario))}
+                </span>
+              </div>
+              <div className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>
+                {proy.limiteDiario < 0
+                  ? "Ya no queda para repartir: lo comprometido rebasa tu dinero."
+                  : proy.ritmo > proy.limiteDiario
+                    ? `Vas gastando ${money(Math.round(proy.ritmo - proy.limiteDiario))} más al día de lo que te alcanza.`
+                    : "Vas dentro de lo que te alcanza."}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Pagos fijos y tarjetas de la quincena */}
+        <p className={titulo} style={tituloStyle}>Pagos de esta quincena</p>
+        {q.compromisos.length === 0 && (
+          <div className="text-sm rounded-xl px-3 py-3" style={{ background: "var(--card)", color: "var(--ink-soft)", border: "1px solid var(--line)" }}>
+            No hay pagos fijos ni de tarjeta con fecha en esta quincena. Agrégalos en la pestaña Pagos.
+          </div>
+        )}
+        <div className="space-y-2">
+          {q.compromisos.map((c) => {
+            const est = ESTADO[c.estado];
+            return (
+              <div key={`${c.tipo}-${c.id}-${c.fecha}`} className="rounded-xl px-3 py-2.5" style={{ background: "var(--card)", border: "1px solid var(--line)", opacity: c.estado === "pagado" ? 0.7 : 1 }}>
+                <div className="flex items-center gap-2">
+                  <span className="text-base shrink-0">{c.tipo === "tarjeta" ? "💳" : "🔔"}</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-semibold truncate" style={{ color: "var(--ink)" }}>{c.nombre}</div>
+                    <div className="text-[11px]" style={{ color: "var(--ink-soft)" }}>
+                      {fmtDia(c.fecha)}
+                      {c.aCredito ? " · se carga a tu tarjeta" : c.monto > 0 ? ` · ${pctTxt(c.pct)} de tu sueldo` : ""}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="num text-sm font-bold" style={{ color: "var(--ink)" }}>{money(Math.round(c.monto))}</div>
+                    <div className="text-[10px] font-bold" style={{ color: est.color }}>{est.txt}</div>
+                  </div>
+                </div>
+                {c.detalle && c.estado !== "pagado" && (c.detalle.msi > 0 || c.detalle.compras > 0) && (
+                  <div className="text-[11px] mt-1 pl-7" style={{ color: "var(--ink-soft)" }}>
+                    Estimado: meses sin intereses {money(Math.round(c.detalle.msi))} + compras del corte {money(Math.round(c.detalle.compras))}
+                  </div>
+                )}
+                {c.tipo === "tarjeta" && c.estado !== "pagado" && c.monto === 0 && (
+                  <div className="text-[11px] mt-1 pl-7" style={{ color: "var(--ink-soft)" }}>
+                    Sin compras registradas para este corte.
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Dinero que entro aparte del sueldo */}
+        <div className="flex items-baseline justify-between gap-2 mt-5 mb-2">
+          <p className="text-xs font-bold" style={tituloStyle}>Entró aparte del sueldo</p>
+          {onAddIngreso && !agregando && (
+            <button onClick={() => setAgregando(true)} className="text-xs font-bold" style={{ color: "var(--green)" }}>+ Agregar</button>
+          )}
+        </div>
+        {q.ingresos.length === 0 && !agregando && (
+          <div className="text-sm rounded-xl px-3 py-3" style={{ background: "var(--card)", color: "var(--ink-soft)", border: "1px solid var(--line)" }}>
+            Nada aparte del sueldo. Si te cayó un aguinaldo, te prestaron o te reembolsaron algo, agrégalo aquí para que el número de arriba sea real.
+          </div>
+        )}
+        {q.ingresos.length > 0 && (
+          <div className="sobre-card p-4 space-y-2.5">
+            {q.ingresos.map((i) => (
+              <div key={i.id} className="flex items-baseline justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm truncate" style={{ color: "var(--ink)" }}>{i.concepto}</div>
+                  <div className="text-[11px]" style={{ color: "var(--ink-soft)" }}>{fmtDia(i.fecha)} · {TIPO_INGRESO[i.tipo] || i.tipo}</div>
+                </div>
+                <div className="flex items-baseline gap-2 shrink-0">
+                  <span className="num text-sm font-bold" style={{ color: "var(--green)" }}>+ {money(Math.round(i.monto))}</span>
+                  {onDeleteIngreso && (
+                    <button onClick={() => onDeleteIngreso(i.id)} aria-label={`Borrar ${i.concepto}`}
+                      className="text-xs px-1" style={{ color: "var(--ink-soft)" }}>✕</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {agregando && onAddIngreso && (
+          <IngresoForm onGuardar={onAddIngreso} onCerrar={() => setAgregando(false)} hoy={toStr(new Date())} />
         )}
 
         {/* Historial en numeros */}
