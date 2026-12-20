@@ -181,6 +181,63 @@ function reservaDeSobres({ sobres, gastos, periodo, hoy, weekOf }) {
   return restanteSemana + (semanal / 7) * despues;
 }
 
+/* ------------------------------------------------------------
+   Proyeccion: al ritmo que llevas, con cuanto cierras la quincena.
+
+   El ritmo se saca SOLO del gasto del dia a dia, no de los pagos fijos ni
+   de las tarjetas: esos son puntuales y repetirlos cada dia inflaria el
+   estimado. Lo que falta por pagar ya viene descontado en q.teQueda.
+   ------------------------------------------------------------ */
+export function proyeccionQuincena(q) {
+  const transcurridos = Math.max(1, q.periodo.diaActual);
+  const restantes = q.periodo.diasRestantes;
+  const ritmo = q.salidas.diario / transcurridos;
+  const porGastar = ritmo * restantes;
+  return {
+    transcurridos,
+    restantes,
+    ritmo,                                  // promedio por dia hasta hoy
+    porGastar,                              // lo que gastarias si sigues igual
+    estimadoFinal: q.teQueda - porGastar,   // con cuanto cierras
+    // lo que PUEDES gastar al dia sin pasarte de lo que te queda
+    limiteDiario: restantes > 0 ? q.teQueda / restantes : 0,
+  };
+}
+
+/* ------------------------------------------------------------
+   Historial: una fila por quincena, de la mas reciente hacia atras.
+   `gastado` es todo (credito incluido); `salio` es solo el dinero que
+   dejo el banco, que es lo que de verdad descuenta del sueldo.
+   ------------------------------------------------------------ */
+export function historialQuincenas({ gastos = [], ingresos = [], sueldo = 0, dia1 = 15, dia2 = 30, hoy = new Date(), limite = 6 }) {
+  const base = num(sueldo);
+  const mapa = new Map();
+  const fila = (fechaStr) => {
+    const p = periodoQuincena(fromStr(fechaStr), dia1, dia2);
+    if (!mapa.has(p.inicio)) {
+      mapa.set(p.inicio, { inicio: p.inicio, fin: p.fin, gastado: 0, salio: 0, aCredito: 0, pagosTarjeta: 0, extra: 0, n: 0 });
+    }
+    return mapa.get(p.inicio);
+  };
+
+  for (const g of gastos) {
+    const f = fila(g.fecha);
+    const m = num(g.monto);
+    f.n++;
+    f.gastado += m;
+    if (g.medio_pago === "credito") f.aCredito += m;
+    else f.salio += m;
+    if (g.categoria === "tarjetas") f.pagosTarjeta += m;
+  }
+  for (const i of ingresos) fila(i.fecha).extra += num(i.monto);
+
+  const actual = periodoQuincena(hoy, dia1, dia2).inicio;
+  return [...mapa.values()]
+    .map((f) => ({ ...f, disponible: base + f.extra, teQueda: base + f.extra - f.salio, actual: f.inicio === actual }))
+    .sort((a, b) => (a.inicio < b.inicio ? 1 : -1))
+    .slice(0, limite);
+}
+
 export function calcularQuincena({ sueldo, dia1 = 15, dia2 = 30, gastos = [], ingresos = [], pagos = [], tarjetas = [], msi = [], sobres = [], weekOf, diaInicioSemana = 6, hoy = new Date() }) {
   const sueldoBase = num(sueldo);
   const periodo = periodoQuincena(hoy, dia1, dia2);

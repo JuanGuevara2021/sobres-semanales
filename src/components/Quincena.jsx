@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useCuenta } from "../contexts/CuentaContext";
 import { fromStr, toStr, MESES } from "../lib/config";
+import { proyeccionQuincena } from "../lib/quincena";
 
 /* ============================================================
    Quincena: cuanto queda del sueldo, ya descontados los gastos
@@ -177,8 +178,11 @@ function IngresoForm({ onGuardar, onCerrar, hoy }) {
 }
 
 /* ---------- Detalle a pantalla completa ---------- */
-export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDeleteIngreso }) {
+export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDeleteIngreso, historial = [] }) {
   const [agregando, setAgregando] = useState(false);
+  const proy = proyeccionQuincena(q);
+  // escala de las barras del historial: la quincena mas extrema manda
+  const topeHist = Math.max(...historial.map((h) => Math.abs(h.teQueda)), 1);
   const { money, fmtDia, catLabel, catColor } = useCuenta();
   const { periodo } = q;
   const usado = q.disponible > 0 ? (q.salidas.total + q.porPagar.total) / q.disponible : 0;
@@ -217,6 +221,39 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
           </div>
         </div>
 
+        {/* Al ritmo que vas: con cuanto cierras */}
+        {proy.restantes > 0 && (
+          <>
+            <p className={titulo} style={tituloStyle}>Si sigues a este ritmo</p>
+            <div className="sobre-card p-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm" style={{ color: "var(--ink-soft)" }}>Cierras la quincena con</span>
+                <span className="num text-2xl font-bold" style={{ color: proy.estimadoFinal < 0 ? "var(--red)" : "var(--green)" }}>
+                  {money(Math.round(proy.estimadoFinal))}
+                </span>
+              </div>
+              <div className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>
+                Llevas <span className="num font-semibold">{money(Math.round(proy.ritmo))}</span> al día en {proy.transcurridos} {proy.transcurridos === 1 ? "día" : "días"};
+                a ese paso te faltan <span className="num font-semibold">{money(Math.round(proy.porGastar))}</span> por gastar en los {proy.restantes} que quedan.
+              </div>
+              <div className="my-2.5" style={{ borderTop: "1px solid var(--line)" }} />
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-bold" style={{ color: "var(--ink)" }}>Puedes gastar al día</span>
+                <span className="num text-lg font-bold" style={{ color: proy.limiteDiario < 0 ? "var(--red)" : "var(--ink)" }}>
+                  {money(Math.round(proy.limiteDiario))}
+                </span>
+              </div>
+              <div className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>
+                {proy.limiteDiario < 0
+                  ? "Ya no queda para repartir: lo comprometido rebasa tu dinero."
+                  : proy.ritmo > proy.limiteDiario
+                    ? `Vas gastando ${money(Math.round(proy.ritmo - proy.limiteDiario))} más al día de lo que te alcanza.`
+                    : "Vas dentro de lo que te alcanza."}
+              </div>
+            </div>
+          </>
+        )}
+
         {/* Dinero que entro aparte del sueldo */}
         <div className="flex items-baseline justify-between gap-2 mt-5 mb-2">
           <p className="text-xs font-bold" style={tituloStyle}>Entró aparte del sueldo</p>
@@ -250,15 +287,6 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
         )}
         {agregando && onAddIngreso && (
           <IngresoForm onGuardar={onAddIngreso} onCerrar={() => setAgregando(false)} hoy={toStr(new Date())} />
-        )}
-
-        {/* Cuanto gastaste de verdad, credito incluido */}
-        {q.aCredito > 0 && (
-          <div className="text-xs mt-3 rounded-xl px-3 py-2.5" style={{ background: "var(--card)", border: "1px solid var(--line)", color: "var(--ink-soft)" }}>
-            Gastaste <b style={{ color: "var(--ink)" }}>{money(Math.round(q.gastoTotal))}</b> en total.
-            De eso, <b style={{ color: "var(--ink)" }}>{money(Math.round(q.aCredito))}</b> fue a crédito: ya lo gastaste,
-            pero el dinero sale cuando pagues la tarjeta.
-          </div>
         )}
 
         {/* A donde se va el sueldo */}
@@ -337,10 +365,47 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
 
         {(q.aCredito > 0 || q.porPagar.aCredito > 0) && (
           <div className="text-xs rounded-xl px-3 py-2.5 mt-4" style={{ background: "color-mix(in srgb, var(--amber) 14%, var(--card))", color: "var(--ink)" }}>
-            💳 {q.aCredito > 0 && <>Esta quincena cargaste <span className="num font-bold">{money(Math.round(q.aCredito))}</span> a crédito. </>}
+            💳 {q.aCredito > 0 && <>Gastaste <span className="num font-bold">{money(Math.round(q.gastoTotal))}</span> en total, de los cuales <span className="num font-bold">{money(Math.round(q.aCredito))}</span> fueron a crédito. </>}
             {q.porPagar.aCredito > 0 && <>Faltan <span className="num font-bold">{money(Math.round(q.porPagar.aCredito))}</span> de pagos fijos que se cobran a la tarjeta. </>}
             Eso no baja este sueldo: sale cuando pagues la tarjeta.
           </div>
+        )}
+
+        {/* Historial: como te ha ido en las quincenas pasadas */}
+        {historial.length > 1 && (
+          <>
+            <p className={titulo} style={tituloStyle}>Quincenas anteriores</p>
+            <div className="sobre-card p-4 space-y-3">
+              {historial.map((h) => (
+                  <div key={h.inicio}>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm" style={{ color: "var(--ink)", fontWeight: h.actual ? 700 : 400 }}>
+                        {rango(h.inicio, h.fin)}{h.actual ? " · en curso" : ""}
+                      </span>
+                      <span className="num text-sm font-bold" style={{ color: h.teQueda < 0 ? "var(--red)" : "var(--green)" }}>
+                        {money(Math.round(h.teQueda))}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 mt-1">
+                      <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "var(--line)" }}>
+                        <div style={{
+                          width: `${Math.min(100, (Math.abs(h.teQueda) / topeHist) * 100)}%`,
+                          height: "100%",
+                          background: h.teQueda < 0 ? "var(--red)" : "var(--green)",
+                        }} />
+                      </div>
+                      <span className="text-[11px] shrink-0" style={{ color: "var(--ink-soft)" }}>
+                        gastó <span className="num">{money(Math.round(h.gastado))}</span> · {h.n} {h.n === 1 ? "mov" : "movs"}
+                      </span>
+                    </div>
+                  </div>
+              ))}
+              <div className="text-[11px] pt-1" style={{ color: "var(--ink-soft)" }}>
+                El monto de la derecha es lo que te quedó: sueldo más lo que entró, menos lo que salió del banco.
+                "Gastó" incluye lo de crédito, que sale después.
+              </div>
+            </div>
+          </>
         )}
 
         <p className="text-[11px] mt-4 leading-relaxed" style={{ color: "var(--ink-soft)" }}>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { periodoQuincena, fechaDia, cicloQueSePaga, compromisosQuincena, calcularQuincena } from "./quincena";
+import { periodoQuincena, fechaDia, cicloQueSePaga, compromisosQuincena, calcularQuincena, proyeccionQuincena, historialQuincenas } from "./quincena";
 import { createWeekHelpers, toStr } from "./config";
 
 /* "Hoy" fijo: miercoles 2026-11-18. Semana sabado-viernes → la actual
@@ -201,6 +201,82 @@ describe("calcularQuincena", () => {
     const vacio = calcularQuincena({ sueldo: 10000, weekOf, hoy: HOY });
     expect(vacio.teQueda).toBe(10000);
     expect(vacio.partes).toEqual([{ clave: "libre", etiqueta: "Libre", monto: 10000, grupo: "libre", pct: 1 }]);
+  });
+});
+
+describe("proyeccionQuincena", () => {
+  it("proyecta el gasto diario a los dias que faltan", () => {
+    const q = calcularQuincena({ ...BASE });                 // HOY = 18 nov, quincena 15–29
+    const p = proyeccionQuincena(q);
+    expect(p.transcurridos).toBe(q.periodo.diaActual);
+    expect(p.restantes).toBe(q.periodo.diasRestantes);
+    expect(p.ritmo).toBeCloseTo(q.salidas.diario / q.periodo.diaActual, 6);
+    expect(p.porGastar).toBeCloseTo(p.ritmo * p.restantes, 6);
+    expect(p.estimadoFinal).toBeCloseTo(q.teQueda - p.porGastar, 6);
+  });
+
+  it("el ritmo ignora pagos fijos y de tarjeta, solo cuenta el dia a dia", () => {
+    const conPagoGordo = calcularQuincena({ ...BASE, gastos: [...GASTOS, gasto({ fecha: "2026-11-17", monto: 15000, medio_pago: "debito", categoria: "tarjetas", nota: "Pago BBVA" })] });
+    const p = proyeccionQuincena(conPagoGordo);
+    const sinPago = proyeccionQuincena(calcularQuincena({ ...BASE }));
+    expect(p.ritmo).toBeCloseTo(sinPago.ritmo, 6);           // el pagote no mueve el ritmo
+    expect(p.estimadoFinal).toBeLessThan(sinPago.estimadoFinal); // pero si lo que queda
+  });
+
+  it("limiteDiario reparte lo que queda entre los dias que faltan", () => {
+    const q = calcularQuincena({ ...BASE });
+    const p = proyeccionQuincena(q);
+    expect(p.limiteDiario).toBeCloseTo(q.teQueda / q.periodo.diasRestantes, 6);
+  });
+
+  it("el ultimo dia no divide entre cero", () => {
+    const ultimo = calcularQuincena({ ...BASE, hoy: new Date(2026, 10, 29) });
+    const p = proyeccionQuincena(ultimo);
+    expect(Number.isFinite(p.limiteDiario)).toBe(true);
+    expect(Number.isFinite(p.estimadoFinal)).toBe(true);
+  });
+});
+
+describe("historialQuincenas", () => {
+  const GASTOS_HIST = [
+    gasto({ fecha: "2026-11-17", monto: 500, medio_pago: "efectivo" }),
+    gasto({ fecha: "2026-11-20", monto: 300, medio_pago: "credito" }),
+    gasto({ fecha: "2026-11-25", monto: 2000, medio_pago: "debito", categoria: "tarjetas", nota: "Pago BBVA" }),
+    gasto({ fecha: "2026-11-05", monto: 800, medio_pago: "efectivo" }),   // quincena anterior
+    gasto({ fecha: "2026-10-20", monto: 1200, medio_pago: "efectivo" }),  // dos atras
+  ];
+
+  it("agrupa por quincena, la mas reciente primero", () => {
+    const h = historialQuincenas({ gastos: GASTOS_HIST, sueldo: 20000, hoy: HOY });
+    expect(h.map((f) => f.inicio)).toEqual(["2026-11-15", "2026-10-30", "2026-10-15"]);
+    expect(h[0].actual).toBe(true);
+    expect(h[1].actual).toBe(false);
+  });
+
+  it("separa lo gastado de lo que salio del banco", () => {
+    const h = historialQuincenas({ gastos: GASTOS_HIST, sueldo: 20000, hoy: HOY });
+    expect(h[0].gastado).toBe(2800);      // 500 + 300 credito + 2000
+    expect(h[0].salio).toBe(2500);        // sin el credito
+    expect(h[0].aCredito).toBe(300);
+    expect(h[0].pagosTarjeta).toBe(2000);
+    expect(h[0].teQueda).toBe(17500);     // 20000 - 2500
+    expect(h[0].n).toBe(3);
+  });
+
+  it("los ingresos suben lo disponible de su quincena", () => {
+    const h = historialQuincenas({ gastos: GASTOS_HIST, ingresos: [ingreso({ fecha: "2026-11-18", monto: 5000 })], sueldo: 20000, hoy: HOY });
+    expect(h[0].extra).toBe(5000);
+    expect(h[0].disponible).toBe(25000);
+    expect(h[0].teQueda).toBe(22500);
+    expect(h[1].extra).toBe(0);
+  });
+
+  it("respeta el limite de filas", () => {
+    expect(historialQuincenas({ gastos: GASTOS_HIST, sueldo: 20000, hoy: HOY, limite: 2 })).toHaveLength(2);
+  });
+
+  it("sin gastos regresa lista vacia", () => {
+    expect(historialQuincenas({ sueldo: 20000, hoy: HOY })).toEqual([]);
   });
 });
 
