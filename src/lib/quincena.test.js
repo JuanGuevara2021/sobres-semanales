@@ -273,6 +273,32 @@ describe("pronosticoQuincenas", () => {
     }
   });
 
+  it("encadena los saldos: lo que sobra de una cubre a la siguiente", () => {
+    const p = pronosticoQuincenas({ ...ARGS, cuantas: 2 });
+    expect(p.quincenas[0].arrastre).toBe(0);
+    expect(p.quincenas[0].acumulado).toBeCloseTo(p.quincenas[0].teQuedaria, 6);
+    expect(p.quincenas[1].arrastre).toBeCloseTo(p.quincenas[0].acumulado, 6);
+    expect(p.quincenas[1].acumulado).toBeCloseTo(p.quincenas[0].teQuedaria + p.quincenas[1].teQuedaria, 6);
+    expect(p.total).toBeCloseTo(p.quincenas[1].acumulado, 6);
+  });
+
+  it("una quincena con sobrante compensa a una con deficit", () => {
+    const p = pronosticoQuincenas({ ...ARGS, cuantas: 2 });
+    const [a, b] = p.quincenas;
+    // el acumulado final nunca es peor que la peor quincena sola si la otra sobra
+    if (a.teQuedaria > 0 && b.teQuedaria < 0) {
+      expect(p.total).toBeGreaterThan(b.teQuedaria);
+    }
+    expect(p.total).toBeCloseTo(a.teQuedaria + b.teQuedaria, 6);
+  });
+
+  it("arrastreInicial siembra la cadena", () => {
+    const sin = pronosticoQuincenas({ ...ARGS, cuantas: 2 });
+    const con = pronosticoQuincenas({ ...ARGS, cuantas: 2, arrastreInicial: 5000 });
+    expect(con.quincenas[0].arrastre).toBe(5000);
+    expect(con.total).toBeCloseTo(sin.total + 5000, 6);
+  });
+
   it("sin historial de gasto el ritmo es cero y solo pesan los fijos", () => {
     const p = pronosticoQuincenas({ ...ARGS, gastos: [] });
     expect(p.ritmoDiario).toBe(0);

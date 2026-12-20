@@ -250,7 +250,7 @@ export function historialQuincenas({ gastos = [], ingresos = [], sueldo = 0, dia
    ni credito (sale al pagar la tarjeta) ni pagos de tarjeta (ya van en
    los compromisos), para no contar lo mismo dos veces.
    ------------------------------------------------------------ */
-export function pronosticoQuincenas({ gastos = [], pagos = [], tarjetas = [], msi = [], sueldo = 0, dia1 = 15, dia2 = 30, weekOf, diaInicioSemana = 6, hoy = new Date(), cuantas = 2, ventanaDias = 60 }) {
+export function pronosticoQuincenas({ gastos = [], pagos = [], tarjetas = [], msi = [], sueldo = 0, dia1 = 15, dia2 = 30, weekOf, diaInicioSemana = 6, hoy = new Date(), cuantas = 2, ventanaDias = 60, arrastreInicial = 0 }) {
   const base = num(sueldo);
   const h = soloDia(hoy);
   const desde = toStr(addDays(h, -ventanaDias));
@@ -262,6 +262,7 @@ export function pronosticoQuincenas({ gastos = [], pagos = [], tarjetas = [], ms
   const ritmoDiario = gastadoEnVentana / ventanaDias;
 
   const quincenas = [];
+  let acumulado = num(arrastreInicial);
   let cursor = fromStr(periodoQuincena(h, dia1, dia2).siguienteCobro);
   for (let k = 0; k < cuantas; k++) {
     const p = periodoQuincena(cursor, dia1, dia2);
@@ -272,15 +273,22 @@ export function pronosticoQuincenas({ gastos = [], pagos = [], tarjetas = [], ms
     // los que se cargan a la tarjeta no bajan ese sueldo: salen al pagarla
     const fijos = compromisos.filter((c) => !c.aCredito).reduce((a, c) => a + c.monto, 0);
     const variable = ritmoDiario * p.diasTotales;
+    const teQuedaria = base - fijos - variable;
+    /* Lo que sobra de una quincena sigue ahi el dia 15: `acumulado` encadena
+       los saldos para que un mes bueno compense al siguiente. Sin esto, una
+       quincena cargada con todas las tarjetas se lee como catastrofe aunque
+       la anterior la cubra. */
+    acumulado += teQuedaria;
     quincenas.push({
       inicio: p.inicio, fin: p.fin, dias: p.diasTotales,
-      sueldo: base, fijos, variable,
-      teQuedaria: base - fijos - variable,
+      sueldo: base, fijos, variable, teQuedaria,
+      arrastre: acumulado - teQuedaria,
+      acumulado,
       compromisos,
     });
     cursor = addDays(fromStr(p.fin), 1);
   }
-  return { ritmoDiario, ventanaDias, quincenas };
+  return { ritmoDiario, ventanaDias, quincenas, total: acumulado };
 }
 
 export function calcularQuincena({ sueldo, dia1 = 15, dia2 = 30, gastos = [], ingresos = [], pagos = [], tarjetas = [], msi = [], sobres = [], weekOf, diaInicioSemana = 6, hoy = new Date() }) {

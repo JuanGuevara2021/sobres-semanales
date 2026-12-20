@@ -322,8 +322,31 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
                     Sueldo <span className="num">{money(f.sueldo)}</span> · pagos fijos <span className="num">{money(Math.round(f.fijos))}</span> ·
                     gasto estimado <span className="num">{money(Math.round(f.variable))}</span>
                   </div>
+                  {f.arrastre !== 0 && (
+                    <div className="text-[11px] mt-1.5 pt-1.5 flex items-baseline justify-between gap-2" style={{ borderTop: "1px dashed var(--line)" }}>
+                      <span style={{ color: "var(--ink-soft)" }}>
+                        {f.arrastre > 0 ? "Con lo que traes de la anterior" : "Arrastrando el hueco de la anterior"}
+                      </span>
+                      <span className="num font-bold" style={{ color: f.acumulado < 0 ? "var(--red)" : "var(--green)" }}>
+                        {money(Math.round(f.acumulado))}
+                      </span>
+                    </div>
+                  )}
                 </div>
               ))}
+              {pronostico.quincenas.length > 1 && (
+                <div className="rounded-xl px-3 py-3" style={{ background: pronostico.total < 0 ? "color-mix(in srgb, var(--red) 12%, var(--card))" : "color-mix(in srgb, var(--green) 12%, var(--card))", border: "1px solid var(--line)" }}>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-sm font-bold" style={{ color: "var(--ink)" }}>Las {pronostico.quincenas.length} juntas</span>
+                    <span className="num text-lg font-bold" style={{ color: pronostico.total < 0 ? "var(--red)" : "var(--green)" }}>
+                      {money(Math.round(pronostico.total))}
+                    </span>
+                  </div>
+                  <div className="text-[11px] mt-1" style={{ color: "var(--ink-soft)" }}>
+                    Lo que sobra de una quincena sigue ahí para la siguiente. Este es el número que importa si piensas por mes, no por quincena.
+                  </div>
+                </div>
+              )}
               <div className="text-[11px]" style={{ color: "var(--ink-soft)" }}>
                 El gasto estimado sale de tu ritmo de los últimos {pronostico.ventanaDias} días: <span className="num">{money(Math.round(pronostico.ritmoDiario))}</span> al día.
               </div>
