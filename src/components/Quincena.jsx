@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useCuenta } from "../contexts/CuentaContext";
 import { fromStr, toStr, MESES } from "../lib/config";
 import { proyeccionQuincena } from "../lib/quincena";
-import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ReferenceLine, ResponsiveContainer } from "recharts";
 
 /* ============================================================
    Quincena: cuanto queda del sueldo, ya descontados los gastos
@@ -39,12 +38,6 @@ function rango(inicio, fin) {
 
 const cobroTxt = (dias) => (dias === 0 ? "Cobras hoy" : dias === 1 ? "Cobras mañana" : `Cobras en ${dias} días`);
 
-/* "15 dic" — cabe en el eje de la grafica sin encimarse */
-function etiquetaCorta(inicio) {
-  const a = fromStr(inicio);
-  return `${a.getDate()} ${MESES[a.getMonth()].slice(0, 3).toLowerCase()}`;
-}
-
 /* Barra apilada: cada pedazo del sueldo con su color. Si lo comprometido
    rebasa el sueldo, la barra se escala para que quepa todo. */
 function Barra({ partes, sueldo, alto = 10 }) {
@@ -54,6 +47,48 @@ function Barra({ partes, sueldo, alto = 10 }) {
       {partes.map((p) => (
         <div key={p.clave} style={{ width: `${(p.monto / total) * 100}%`, background: COLOR[p.clave] }} />
       ))}
+    </div>
+  );
+}
+
+/* Una quincena en una barra: lo que ya salio, lo que esta comprometido y lo
+   que sigue siendo tuyo (verde). Solo tres pedazos a proposito — con mas, la
+   barra deja de leerse.
+
+   La barra se escala al mayor entre tu dinero y lo que debes. Cuando lo que
+   debes se pasa, no hay verde y una marca oscura senala donde se te acabo el
+   dinero: asi el desborde se ve en vez de esconderse. */
+function BarraQuincena({ etiqueta, disponible, salio, comprometido, queda, futuro, actual }) {
+  const { money } = useCuenta();
+  const tope = Math.max(disponible, salio + comprometido) || 1;
+  const ancho = (v) => `${Math.max(0, (v / tope) * 100)}%`;
+  const falta = queda < 0;
+  return (
+    <div style={{ opacity: futuro ? 0.75 : 1 }}>
+      <div className="flex items-baseline justify-between gap-2 mb-1">
+        <span className="text-sm min-w-0 truncate" style={{ color: "var(--ink)", fontWeight: actual ? 700 : 400 }}>
+          {etiqueta}
+          {actual && <span className="text-[11px] font-normal" style={{ color: "var(--ink-soft)" }}> · en curso</span>}
+          {futuro && <span className="text-[11px] font-normal" style={{ color: "var(--ink-soft)" }}> · estimado</span>}
+        </span>
+        <span className="num text-sm font-bold shrink-0" style={{ color: falta ? "var(--red)" : "var(--green)" }}>
+          {money(Math.round(queda))}
+        </span>
+      </div>
+      <div className="relative flex rounded-full overflow-hidden" style={{ height: 12, background: "var(--line)", gap: 2 }}>
+        {salio > 0 && <div style={{ width: ancho(salio), background: "var(--ink-soft)" }} />}
+        {comprometido > 0 && <div style={{ width: ancho(comprometido), background: "var(--amber)" }} />}
+        {queda > 0 && <div style={{ width: ancho(queda), background: "var(--green)" }} />}
+        {falta && (
+          <div className="absolute top-0 bottom-0" aria-hidden="true"
+            style={{ left: `${(disponible / tope) * 100}%`, width: 2, background: "var(--ink)" }} />
+        )}
+      </div>
+      {falta && (
+        <div className="text-[11px] mt-1" style={{ color: "var(--red)" }}>
+          Te faltan {money(Math.round(-queda))}. La marca es hasta dónde alcanza tu dinero.
+        </div>
+      )}
     </div>
   );
 }
@@ -193,22 +228,28 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
      las que vienen. El futuro se pinta translucido para que no se lea como
      dato cerrado. */
   const serie = [
-    ...[...historial].reverse().map((h) => ({
-      etiqueta: etiquetaCorta(h.inicio, h.fin),
-      monto: Math.round(h.teQueda),
-      futuro: false,
-      actual: h.actual,
-    })),
+    ...[...historial].reverse().map((h) => (h.actual
+      /* la quincena en curso tiene ademas lo que falta por pagar, que las
+         cerradas ya no tienen: esos numeros salen de q, no del historial */
+      ? { etiqueta: rango(h.inicio, h.fin), disponible: q.disponible, salio: q.salidas.total,
+          comprometido: q.porPagar.total, queda: q.teQueda, actual: true, futuro: false }
+      : { etiqueta: rango(h.inicio, h.fin), disponible: h.disponible, salio: h.salio,
+          comprometido: 0, queda: h.teQueda, actual: false, futuro: false })),
     ...(pronostico?.quincenas || []).map((f) => ({
-      etiqueta: etiquetaCorta(f.inicio, f.fin),
-      monto: Math.round(f.teQuedaria),
-      futuro: true,
+      etiqueta: rango(f.inicio, f.fin),
+      disponible: f.sueldo,
+      salio: 0,
+      comprometido: f.fijos + f.variable,
+      queda: f.teQuedaria,
       actual: false,
+      futuro: true,
     })),
   ];
   const { money, fmtDia, catLabel, catColor } = useCuenta();
   const { periodo } = q;
   const usado = q.disponible > 0 ? (q.salidas.total + q.porPagar.total) / q.disponible : 0;
+  // puede pasar de 1: se puede deber mas de lo que se tiene
+  const comprometidoPct = q.disponible > 0 ? (q.salidas.total + q.porPagar.total + q.reservaSobres) / q.disponible : 0;
   const titulo = "text-xs font-bold mb-2 mt-5";
   const tituloStyle = { color: "var(--ink-soft)", textTransform: "uppercase", letterSpacing: "0.05em" };
 
@@ -247,32 +288,18 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
         {/* Historial + pronostico, en una sola grafica */}
         {serie.length > 1 && (
           <>
-            <p className={titulo} style={tituloStyle}>Cómo te ha ido y qué viene</p>
+            <p className={titulo} style={tituloStyle}>Quincena por quincena</p>
             <div className="sobre-card p-4">
-              <ResponsiveContainer width="100%" height={190}>
-                <BarChart data={serie} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
-                  <XAxis dataKey="etiqueta" tick={{ fontSize: 10, fill: "var(--ink-soft)" }} axisLine={false} tickLine={false} interval={0} />
-                  <YAxis tick={{ fontSize: 10, fill: "var(--ink-soft)" }} axisLine={false} tickLine={false} width={46}
-                    tickFormatter={(v) => (Math.abs(v) >= 1000 ? `${v < 0 ? "−" : ""}$${Math.abs(v / 1000).toFixed(0)}k` : `$${v}`)} />
-                  <ReferenceLine y={0} stroke="var(--ink-soft)" strokeDasharray="3 3" />
-                  <Tooltip
-                    cursor={{ fill: "color-mix(in srgb, var(--ink) 6%, transparent)" }}
-                    contentStyle={{ background: "var(--card)", border: "1px solid var(--line)", borderRadius: 12, fontSize: 12 }}
-                    labelStyle={{ color: "var(--ink-soft)" }}
-                    formatter={(v, _n, p) => [money(v), p.payload.futuro ? "Estimado" : "Te quedó"]} />
-                  <Bar dataKey="monto" radius={[4, 4, 0, 0]}>
-                    {serie.map((s, i) => (
-                      <Cell key={i}
-                        fill={s.monto < 0 ? "var(--red)" : "var(--green)"}
-                        fillOpacity={s.futuro ? 0.35 : s.actual ? 1 : 0.8}
-                        stroke={s.futuro ? (s.monto < 0 ? "var(--red)" : "var(--green)") : "none"}
-                        strokeDasharray={s.futuro ? "3 2" : undefined} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-              <div className="text-[11px] mt-1" style={{ color: "var(--ink-soft)" }}>
-                Las barras rayadas son estimados: sueldo menos tus pagos fijos y tu ritmo de gasto. No cuentan ingresos extra.
+              <div className="flex flex-wrap gap-x-4 gap-y-1 mb-3 text-[11px]" style={{ color: "var(--ink-soft)" }}>
+                <span><i className="inline-block w-2.5 h-2.5 rounded-sm mr-1 align-[-1px]" style={{ background: "var(--ink-soft)" }} />Ya salió</span>
+                <span><i className="inline-block w-2.5 h-2.5 rounded-sm mr-1 align-[-1px]" style={{ background: "var(--amber)" }} />Comprometido</span>
+                <span><i className="inline-block w-2.5 h-2.5 rounded-sm mr-1 align-[-1px]" style={{ background: "var(--green)" }} />Te queda</span>
+              </div>
+              <div className="space-y-3">
+                {serie.map((s) => <BarraQuincena key={s.etiqueta} {...s} />)}
+              </div>
+              <div className="text-[11px] mt-3 pt-2" style={{ color: "var(--ink-soft)", borderTop: "1px solid var(--line)" }}>
+                Las quincenas marcadas «estimado» son pronóstico: sueldo menos tus pagos fijos y tu ritmo de gasto. No cuentan ingresos extra.
               </div>
             </div>
           </>
@@ -307,6 +334,12 @@ export function QuincenaDetalle({ q, onClose, onConfigurar, onAddIngreso, onDele
         {/* A donde se va el sueldo */}
         <p className={titulo} style={tituloStyle}>A dónde se va tu sueldo</p>
         <div className="sobre-card p-4">
+          {comprometidoPct > 1.01 && (
+            <div className="text-xs mb-3 rounded-xl px-3 py-2" style={{ background: "color-mix(in srgb, var(--red) 12%, var(--card))", color: "var(--ink)" }}>
+              Entre lo que ya salió y lo que falta pagar, tienes comprometido el{" "}
+              <b>{Math.round(comprometidoPct * 100)}%</b> de tu dinero. Por eso los porcentajes de abajo pasan de 100.
+            </div>
+          )}
           <Barra partes={q.partes} sueldo={q.disponible} alto={14} />
           <div className="mt-3 space-y-2">
             {q.partes.map((p) => (
