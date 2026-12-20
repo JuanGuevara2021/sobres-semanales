@@ -191,6 +191,19 @@ describe("calcularQuincena", () => {
     expect(corto.partes.some((p) => p.clave === "libre")).toBe(false);
   });
 
+  it("liga el pago por tarjeta_id aunque la nota diga otra cosa", () => {
+    const r = calcularQuincena({ ...BASE, hoy: new Date(2026, 10, 26), gastos: [...GASTOS,
+      gasto({ fecha: "2026-11-25", monto: 640, medio_pago: "debito", categoria: "tarjetas", tarjeta_id: "t1", nota: "Pago de la azul" })] });
+    expect(r.porPagar.tarjetas).toBe(0);
+    expect(r.salidas.tarjetas).toBe(640);
+  });
+
+  it("una disposicion de efectivo no se confunde con el pago de la tarjeta", () => {
+    const r = calcularQuincena({ ...BASE, hoy: new Date(2026, 10, 26), gastos: [...GASTOS,
+      gasto({ fecha: "2026-11-25", monto: 900, medio_pago: "credito", categoria: "tarjetas", tarjeta_id: "t1", nota: "Disposicion de efectivo" })] });
+    expect(r.porPagar.tarjetas).toBeGreaterThan(0);   // la tarjeta sigue sin pagarse
+  });
+
   it("el pago de la tarjeta registrado cuenta como salida y deja de estar por pagar", () => {
     const r = calcularQuincena({ ...BASE, hoy: new Date(2026, 10, 26), gastos: [...GASTOS, gasto({ fecha: "2026-11-25", monto: 640, medio_pago: "debito", categoria: "tarjetas", nota: "Pago BBVA" })] });
     expect(r.salidas.tarjetas).toBe(640);

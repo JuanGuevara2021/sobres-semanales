@@ -130,7 +130,15 @@ export function compromisosQuincena({ pagos = [], tarjetas = [], msi = [], gasto
   for (const t of tarjetasConPago) {
     const notaPago = `Pago ${t.nombre}`;
     for (const f of ocurrenciasDia(t.dia_pago, ini, fn)) {
-      const gasto = gastos.find((g) => g.nota === notaPago && mismoMes(g.fecha, f));
+      /* Ligar el pago por tarjeta_id cuando el gasto lo trae; la nota exacta
+         "Pago <tarjeta>" queda de plan B para registros viejos. Antes solo
+         miraba la nota, asi que un pago bien capturado con otro texto se
+         seguia viendo como pendiente.
+         Se excluye lo pagado con la tarjeta misma: una disposicion de efectivo
+         tambien es categoria 'tarjetas' y no es un pago. */
+      const gasto = gastos.find((g) =>
+        mismoMes(g.fecha, f) && g.categoria === "tarjetas" && g.medio_pago !== "credito" &&
+        (g.tarjeta_id ? g.tarjeta_id === t.id : g.nota === notaPago));
       let monto = 0;
       let detalle = null;
       if (gasto) {
