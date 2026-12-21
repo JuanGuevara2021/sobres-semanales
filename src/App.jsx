@@ -457,7 +457,7 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
         </div>
         <div className="num text-3xl font-bold" style={{ color: restanteTotal < 0 ? "#FFB4A0" : "#fff" }}>{money(restanteTotal)}</div>
         <div className="text-xs mt-1" style={{ color: "rgba(255,255,255,.65)" }}>
-          Sobres: {money(gastadoTotal)} de {money(presupSobres)}{gastadoFuera > 0 ? ` · Fuera: ${money(gastadoFuera)}` : ""} · {gastosSemana.length} gasto{gastosSemana.length === 1 ? "" : "s"}
+          Sobres: {money(gastadoTotal)} de {money(presupSobres)} · {gastosSemana.length} gasto{gastosSemana.length === 1 ? "" : "s"}
         </div>
         {gastadoTotal > 0 && (
           <>
@@ -484,6 +484,25 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
               ))}
             </div>
           </>
+        )}
+
+        {/* Indicador general: todo lo que gastaste, con o sin sobre.
+           El de arriba mide tu disciplina con los sobres; este atrapa lo que
+           se escapa por fuera, que es donde aparece lo que ya no tiene sobre. */}
+        {(gastadoTotal > 0 || gastadoFuera > 0) && (
+          <div className="flex items-baseline justify-between gap-2 mt-3 pt-2.5" style={{ borderTop: "1px solid rgba(255,255,255,.18)" }}>
+            <div>
+              <div className="text-[11px]" style={{ color: "rgba(255,255,255,.65)" }}>Todo lo de la semana</div>
+              <div className="text-[10px] mt-0.5" style={{ color: gastadoFuera > 0 ? "#FFD9A0" : "rgba(255,255,255,.5)" }}>
+                {gastadoFuera > 0
+                  ? `${money(gastadoFuera)} salió fuera de tus sobres`
+                  : "Todo cayó dentro de un sobre"}
+              </div>
+            </div>
+            <div className="num text-xl font-bold shrink-0" style={{ color: "#fff" }}>
+              {money(gastadoTotal + gastadoFuera)}
+            </div>
+          </div>
         )}
       </div>
 
