@@ -418,7 +418,18 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
   const gastadoPor = (id) => gastosSemana.filter((g) => g.sobre_id === id).reduce((a, g) => a + Number(g.monto), 0);
   const gastadoTotal = gastosSemana.filter((g) => g.sobre_id).reduce((a, g) => a + Number(g.monto), 0);
   const gastadoFuera = gastosSemana.filter((g) => !g.sobre_id).reduce((a, g) => a + Number(g.monto), 0);
-  const restanteTotal = presupSemanal - gastadoTotal;
+  /* El presupuesto de la semana es la suma de los sobres activos, no el campo
+     guardado en cuentas: ese se queda viejo en cuanto cambias un sobre. */
+  const presupSobres = gastables.reduce((a, s) => a + Number(s.aportacion_semanal || 0), 0);
+  const restanteTotal = presupSobres - gastadoTotal;
+  /* La barra se escala al mayor entre el presupuesto y lo gastado, para que
+     mida AVANCE y no composicion: antes los anchos eran monto/gastadoTotal,
+     asi que siempre sumaban 100% y la barra se veia llena con cualquier gasto. */
+  const topeBarra = Math.max(presupSobres, gastadoTotal) || 1;
+  const sobrepasado = gastadoTotal > presupSobres;
+  const porCatSemana = categorias
+    .map((c) => ({ ...c, monto: gastosSemana.filter((g) => g.sobre_id && g.categoria === c.nombre).reduce((a, g) => a + Number(g.monto), 0) }))
+    .filter((c) => c.monto > 0);
 
   const porDia = gastosFiltrados.reduce((acc, g) => { (acc[g.fecha] = acc[g.fecha] || []).push(g); return acc; }, {});
   const sobreDe = (id) => sobres.find((s) => s.id === id);
@@ -446,28 +457,31 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
         </div>
         <div className="num text-3xl font-bold" style={{ color: restanteTotal < 0 ? "#FFB4A0" : "#fff" }}>{money(restanteTotal)}</div>
         <div className="text-xs mt-1" style={{ color: "rgba(255,255,255,.65)" }}>
-          Sobres: {money(gastadoTotal)} de {money(presupSemanal)}{gastadoFuera > 0 ? ` · Fuera: ${money(gastadoFuera)}` : ""} · {gastosSemana.length} gasto{gastosSemana.length === 1 ? "" : "s"}
+          Sobres: {money(gastadoTotal)} de {money(presupSobres)}{gastadoFuera > 0 ? ` · Fuera: ${money(gastadoFuera)}` : ""} · {gastosSemana.length} gasto{gastosSemana.length === 1 ? "" : "s"}
         </div>
         {gastadoTotal > 0 && (
           <>
-            <div className="flex gap-0.5 mt-2 h-2 rounded-full overflow-hidden">
-              {categorias.map((c) => {
-                const m = gastosSemana.filter((g) => g.categoria === c.nombre).reduce((a, g) => a + Number(g.monto), 0);
-                if (!m) return null;
-                return <div key={c.nombre} style={{ width: `${(m / gastadoTotal) * 100}%`, background: c.color }} />;
-              })}
+            <div className="relative flex gap-0.5 mt-2 h-2 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.2)" }}>
+              {porCatSemana.map((c) => (
+                <div key={c.nombre} style={{ width: `${(c.monto / topeBarra) * 100}%`, background: c.color }} />
+              ))}
+              {sobrepasado && (
+                <div className="absolute top-0 bottom-0" aria-hidden="true"
+                  style={{ left: `${(presupSobres / topeBarra) * 100}%`, width: 2, background: "#fff" }} />
+              )}
             </div>
+            {sobrepasado && (
+              <div className="text-[10px] mt-1" style={{ color: "#FFB4A0" }}>
+                Te pasaste {money(gastadoTotal - presupSobres)}. La marca es hasta dónde llegaba tu presupuesto.
+              </div>
+            )}
             <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1.5">
-              {categorias.map((c) => {
-                const m = gastosSemana.filter((g) => g.categoria === c.nombre).reduce((a, g) => a + Number(g.monto), 0);
-                if (!m) return null;
-                return (
-                  <span key={c.nombre} className="text-[10px]" style={{ color: "rgba(255,255,255,.75)" }}>
-                    <span className="inline-block w-1.5 h-1.5 rounded-full mr-0.5 align-middle" style={{ background: c.color }} />
-                    {c.label} {money(m)}
-                  </span>
-                );
-              })}
+              {porCatSemana.map((c) => (
+                <span key={c.nombre} className="text-[10px]" style={{ color: "rgba(255,255,255,.75)" }}>
+                  <span className="inline-block w-1.5 h-1.5 rounded-full mr-0.5 align-middle" style={{ background: c.color }} />
+                  {c.label} {money(c.monto)}
+                </span>
+              ))}
             </div>
           </>
         )}
