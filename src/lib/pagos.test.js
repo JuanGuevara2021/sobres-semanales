@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getPagosProximos, getCicloActual, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI } from "./pagos";
+import { getPagosProximos, getCicloActual, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI, evolucionMSI } from "./pagos";
 import { createWeekHelpers } from "./config";
 
 /* "Hoy" fijo: miercoles 2026-07-01 (dia 1 del mes, dia 3 de la semana).
@@ -151,5 +151,53 @@ describe("getTarjetaRecordatorios", () => {
   it("ignora tarjetas inactivas o sin dia de pago", () => {
     expect(run([tarjeta({ activo: false })])).toHaveLength(0);
     expect(run([tarjeta({ dia_pago: null })])).toHaveLength(0);
+  });
+});
+
+/* ============================================================
+   evolucionMSI: como bajan las mensualidades mes a mes
+   ============================================================ */
+describe("evolucionMSI", () => {
+  const HOY = new Date(2027, 0, 15); // 15-ene-2027
+  const plan = (over = {}) => ({ concepto: "Algo", monto_total: 1200, num_meses: 12, mes_primer_pago: "2027-01-04", activo: true, ...over });
+
+  it("reparte el monto entre los meses del plan", () => {
+    const s = evolucionMSI([plan()], { hoy: HOY });
+    expect(s[0].mes).toBe("2027-01");
+    expect(s[0].total).toBeCloseTo(100, 6);
+    expect(s[11].total).toBeCloseTo(100, 6);
+  });
+
+  it("corta la cola de meses en cero", () => {
+    const s = evolucionMSI([plan({ num_meses: 3 })], { hoy: HOY, maxMeses: 18 });
+    expect(s).toHaveLength(3);
+    expect(s.at(-1).mes).toBe("2027-03");
+  });
+
+  it("un plan que arranca despues no cuenta antes de su primer pago", () => {
+    const s = evolucionMSI([plan({ num_meses: 3, mes_primer_pago: "2027-03-04", monto_total: 3000 })], { hoy: HOY });
+    expect(s[0].total).toBe(0);
+    expect(s[1].total).toBe(0);
+    expect(s[2].total).toBeCloseTo(1000, 6);
+    expect(s[2].nPlanes).toBe(1);
+  });
+
+  it("suma varios planes y separa lo que paga alguien mas", () => {
+    const s = evolucionMSI(
+      [plan({ concepto: "Mio", num_meses: 2, monto_total: 200 }), plan({ concepto: "De mi hermana", num_meses: 2, monto_total: 1000 })],
+      { hoy: HOY, esAjeno: (m) => m.concepto.includes("hermana") }
+    );
+    expect(s[0].total).toBeCloseTo(600, 6);
+    expect(s[0].propio).toBeCloseTo(100, 6);
+    expect(s[0].nPlanes).toBe(2);
+  });
+
+  it("ignora planes inactivos o sin fecha", () => {
+    const s = evolucionMSI([plan({ activo: false }), plan({ mes_primer_pago: null })], { hoy: HOY });
+    expect(s[0].total).toBe(0);
+  });
+
+  it("sin planes regresa un mes en cero y no truena", () => {
+    expect(evolucionMSI([], { hoy: HOY })).toHaveLength(1);
   });
 });

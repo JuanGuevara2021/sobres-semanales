@@ -73,6 +73,45 @@ export function getTarjetaRecordatorios(tarjetas, pagosRec, gastos, hoy = new Da
 }
 
 /* ---------- MSI ---------- */
+/* Cuanto vas a pagar de mensualidades cada mes, de aqui hasta que se acabe
+   el ultimo plan. Responde "cuando me libero" — que no se ve en ninguna
+   tarjeta porque cada banco solo te muestra la suya.
+
+   `esAjeno` marca los planes que paga alguien mas (la lavadora de la hermana
+   de Juan): salen en el total pero no en lo que de verdad te toca. */
+export function evolucionMSI(msiList = [], { hoy = new Date(), maxMeses = 18, esAjeno = () => false } = {}) {
+  const activos = msiList.filter((m) => m.activo !== false && m.mes_primer_pago && m.num_meses > 0);
+  const serie = [];
+  const base = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+
+  for (let i = 0; i < maxMeses; i++) {
+    const mes = new Date(base.getFullYear(), base.getMonth() + i, 1);
+    let total = 0;
+    let propio = 0;
+    const planes = [];
+    for (const m of activos) {
+      const pp = fromStr(m.mes_primer_pago);
+      const desde = new Date(pp.getFullYear(), pp.getMonth(), 1);
+      const hasta = new Date(pp.getFullYear(), pp.getMonth() + m.num_meses - 1, 1);
+      if (mes < desde || mes > hasta) continue;
+      const mensual = Number(m.monto_total) / m.num_meses;
+      total += mensual;
+      if (!esAjeno(m)) propio += mensual;
+      planes.push({ concepto: m.concepto, mensual, ajeno: esAjeno(m) });
+    }
+    serie.push({
+      mes: `${mes.getFullYear()}-${String(mes.getMonth() + 1).padStart(2, "0")}`,
+      anio: mes.getFullYear(), mesNum: mes.getMonth(),
+      total, propio, nPlanes: planes.length, planes,
+    });
+  }
+
+  // recorta la cola de meses en ceros: no sirve pintar barras vacias
+  let fin = serie.length;
+  while (fin > 1 && serie[fin - 1].total === 0) fin--;
+  return serie.slice(0, fin);
+}
+
 export function calcMSI(msi, pagoEsteMes = false, hoy = new Date()) {
   const pp = fromStr(msi.mes_primer_pago);
   const total = Number(msi.monto_total);

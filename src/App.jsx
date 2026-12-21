@@ -4,7 +4,7 @@ import { CuentaProvider, useCuenta } from "./contexts/CuentaContext";
 import { supabase } from "./lib/supabase";
 import { toStr, fromStr, addDays, MESES, DIAS, DIAS_INICIO_OPTIONS, COLORES_CATEGORIA } from "./lib/config";
 import { calcularCierres } from "./lib/cierres";
-import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI } from "./lib/pagos";
+import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI, evolucionMSI } from "./lib/pagos";
 import { logEvento } from "./lib/eventos";
 import { calcularQuincena, historialQuincenas, pronosticoQuincenas } from "./lib/quincena";
 import { leerQuincenaLocal, cargarQuincenaCfg, guardarQuincenaCfg, invitacionOculta, ocultarInvitacion } from "./lib/quincenaConfig";
@@ -1082,6 +1082,14 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
     return gastos.some((g) => g.nota === notaPago && fromStr(g.fecha).getMonth() === hoy.getMonth() && fromStr(g.fecha).getFullYear() === hoy.getFullYear());
   };
   const cargaMSI = msiActivos.reduce((a, m) => { const s = calcMSI(m, tarjetaPagadaEsteMes(m.tarjeta_id)); return s.estatus === "activo" ? a + s.mensual : a; }, 0);
+  /* Un plan es "ajeno" si su concepto dice que lo paga alguien mas; asi la
+     lavadora de la hermana de Juan se ve en la grafica sin inflar lo suyo. */
+  const MESES_CORTOS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  const evoMSI = evolucionMSI(msiActivos, { esAjeno: (m) => /paga|hermana/i.test(m.concepto || "") })
+    .map((e) => ({ ...e, ajeno: e.total - e.propio, etiqueta: MESES_CORTOS[e.mesNum] }));
+  const primerCero = evoMSI.findIndex((e) => e.propio === 0);
+  const evoLibre = primerCero > 0 ? `${MESES_CORTOS[evoMSI[primerCero].mesNum]} ${evoMSI[primerCero].anio}` : null;
+
   const msiDeTarjeta = (tarjetaId) => { const pagado = tarjetaPagadaEsteMes(tarjetaId); return msiActivos.filter((m) => m.tarjeta_id === tarjetaId).reduce((a, m) => { const s = calcMSI(m, pagado); return s.estatus === "activo" ? a + s.mensual : a; }, 0); };
   const montoReal = (p) => p.categoria === "tarjetas" && p.tarjeta_id ? msiDeTarjeta(p.tarjeta_id) : Number(p.monto_estimado);
   const totalMensual = pagosActivos.reduce((a, p) => a + montoReal(p) * (p.frecuencia === "semanal" ? 4 : p.frecuencia === "quincenal" ? 2 : 1), 0);
@@ -1206,6 +1214,34 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
       {/* === COMPRAS MSI === */}
       <h2 className="text-base font-bold mb-1" style={{ color: "var(--ink)" }}>📅 Compras a meses (MSI)</h2>
       <div className="text-xs mb-3" style={{ color: "var(--ink-soft)" }}>Carga mensual activa: <span className="num font-semibold">{money(cargaMSI)}</span></div>
+
+      {/* Evolutivo: cuanto vas a pagar de mensualidades cada mes hasta
+         liberarte. Ninguna tarjeta lo muestra porque cada una solo ve la suya. */}
+      {evoMSI.length > 1 && (
+        <div className="rounded-xl p-3 mb-4" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
+          <div className="flex items-baseline justify-between gap-2 mb-1">
+            <h3 className="text-xs font-bold uppercase tracking-wide" style={{ color: "var(--ink-soft)" }}>Cómo va a bajar</h3>
+            {evoLibre && <span className="text-[10px] font-semibold" style={{ color: "var(--green)" }}>Libre en {evoLibre}</span>}
+          </div>
+          <ResponsiveContainer width="100%" height={150}>
+            <BarChart data={evoMSI} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+              <XAxis dataKey="etiqueta" tick={{ fontSize: 9, fill: "var(--ink-soft)" }} axisLine={false} tickLine={false} interval={0} />
+              <YAxis tick={{ fontSize: 9, fill: "var(--ink-soft)" }} axisLine={false} tickLine={false} width={38}
+                tickFormatter={(v) => (v >= 1000 ? `$${Math.round(v / 1000)}k` : `$${v}`)} />
+              <Tooltip
+                contentStyle={{ background: "var(--card)", border: "1px solid var(--line)", borderRadius: 12, fontSize: 12 }}
+                labelStyle={{ color: "var(--ink)", fontWeight: 600 }}
+                formatter={(v, n) => [money(Math.round(v)), n === "propio" ? "Tuyo" : "Lo paga alguien más"]} />
+              <Bar dataKey="propio" stackId="m" fill="var(--ink)" radius={[0, 0, 0, 0]} />
+              <Bar dataKey="ajeno" stackId="m" fill="var(--green)" fillOpacity={0.45} radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1 text-[10px]" style={{ color: "var(--ink-soft)" }}>
+            <span><span className="inline-block w-2 h-2 rounded-sm mr-1 align-[-1px]" style={{ background: "var(--ink)" }} />Tuyo</span>
+            <span><span className="inline-block w-2 h-2 rounded-sm mr-1 align-[-1px]" style={{ background: "var(--green)", opacity: 0.45 }} />Lo paga alguien más</span>
+          </div>
+        </div>
+      )}
 
       {msiActivos.map((m) => {
         const st = calcMSI(m, tarjetaPagadaEsteMes(m.tarjeta_id));
