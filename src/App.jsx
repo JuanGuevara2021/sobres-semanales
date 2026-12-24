@@ -6,7 +6,7 @@ import { toStr, fromStr, addDays, MESES, DIAS, DIAS_INICIO_OPTIONS, COLORES_CATE
 import { calcularCierres } from "./lib/cierres";
 import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI, evolucionMSI } from "./lib/pagos";
 import { logEvento } from "./lib/eventos";
-import { calcularQuincena, historialQuincenas, pronosticoQuincenas } from "./lib/quincena";
+import { calcularQuincena, historialQuincenas, sueldosQuincena, consumoPorCategoria, deudaPrestamos } from "./lib/quincena";
 import { leerQuincenaLocal, cargarQuincenaCfg, guardarQuincenaCfg, invitacionOculta, ocultarInvitacion } from "./lib/quincenaConfig";
 import { QuincenaCard, QuincenaInvitacion, QuincenaDetalle, QuincenaConfig } from "./components/Quincena";
 import Login, { NuevaPassword } from "./components/Login";
@@ -2169,9 +2169,12 @@ function AppMain() {
     ? historialQuincenas({ gastos, ingresos, sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, limite: 6 })
     : []), [quincenaCfg, gastos, ingresos]);
 
-  const pronosticoQ = useMemo(() => (quincenaCfg
-    ? pronosticoQuincenas({ gastos, pagos, tarjetas, msi, sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, weekOf, diaInicioSemana: diaInicio, cuantas: 2 })
-    : null), [quincenaCfg, gastos, pagos, tarjetas, msi, weekOf, diaInicio]);
+  const sueldosQ = useMemo(() => (quincenaCfg
+    ? sueldosQuincena({ sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, gastos, ingresos, pagos, tarjetas, msi, weekOf, diaInicioSemana: diaInicio })
+    : []), [quincenaCfg, gastos, ingresos, pagos, tarjetas, msi, weekOf, diaInicio]);
+
+  const consumoQ = useMemo(() => (sueldosQ.length ? consumoPorCategoria(gastos, sueldosQ[0].inicio, sueldosQ[0].fin) : null), [gastos, sueldosQ]);
+  const deudaQ = useMemo(() => deudaPrestamos(ingresos, gastos), [ingresos, gastos]);
 
   // si se desactiva la quincena estando en el detalle, no dejar la vista colgada
   useEffect(() => { if (quincenaVista === "detalle" && !quincena) setQuincenaVista(null); }, [quincenaVista, quincena]);
@@ -2309,6 +2312,12 @@ function AppMain() {
     setShowPagoForm(null);
   };
   const posponerPago = async (id) => { const sig = toStr(addDays(new Date(), 7)); await supabase.from("pagos_recurrentes").update({ pospuesto_hasta: sig }).eq("id", id); setPagos((prev) => prev.map((p) => (p.id === id ? { ...p, pospuesto_hasta: sig } : p))); };
+  /* De que sueldo sale un pago fijo: el de su fecha o el que sigue */
+  const cambiarSueldoPago = async (id, con_siguiente_sueldo) => {
+    const { error } = await supabase.from("pagos_recurrentes").update({ con_siguiente_sueldo }).eq("id", id);
+    if (error) throw error;
+    setPagos((prev) => prev.map((p) => (p.id === id ? { ...p, con_siguiente_sueldo } : p)));
+  };
 
   const pagarTarjeta = (tarjeta, estimado) => {
     const pagoRec = pagos.find((p) => p.tarjeta_id === tarjeta.id);
@@ -2424,7 +2433,7 @@ function AppMain() {
 
         {tab === "semana" && <TabSemana sobres={sobres} gastos={gastos} cierres={cierres} pagos={pagos} tarjetas={tarjetas} msi={msi} presupSemanal={presupSemanal} offset={offset} setOffset={setOffset} onAdd={addGasto} onDelete={deleteGasto} onEditGasto={editGasto} onPagar={pagarRecurrente} onPosponer={posponerPago} onPagarTarjeta={pagarTarjeta}
           quincenaSlot={pilar >= 4 && (quincena
-            ? <QuincenaCard q={quincena} onAbrir={() => { logEvento("quincena_detalle_abierto"); setQuincenaVista("detalle"); }} />
+            ? <QuincenaCard sueldo={sueldosQ[0]} onAbrir={() => { logEvento("quincena_detalle_abierto"); setQuincenaVista("detalle"); }} />
             : !quincenaOculta && <QuincenaInvitacion onConfigurar={() => setQuincenaVista("config")} onOcultar={() => { ocultarInvitacion(cuentaId); setQuincenaOculta(true); }} />)} />}
         {tab === "libreta" && <TabLibreta sobres={sobres} gastos={gastos} tarjetas={tarjetas} onEditGasto={editGasto} onDelete={deleteGasto} />}
         {tab === "sobres" && <TabSobres sobres={sobres} gastos={gastos} cierres={cierres} presupSemanal={presupSemanal} onSaveSobre={saveSobre} onDeleteSobre={deleteSobre} onSavePresup={savePresup} onConfigSaldos={configSaldos} />}
@@ -2441,7 +2450,7 @@ function AppMain() {
 
       {showPagoForm && <GastoForm sobres={sobres} tarjetas={tarjetas} viewedWS={viewedWS} isCurrent={true} onAdd={confirmarPago} onClose={() => setShowPagoForm(null)} prefill={showPagoForm} />}
       {showSettings && <SettingsPanel tema={tema} onChangeTema={cambiarTema} fondoCustom={fondoCustom} onChangeFondo={cambiarFondo} onClose={() => setShowSettings(false)} gastos={gastos} sobres={sobres} pagos={pagos} tarjetas={tarjetas} quincenaCfg={quincenaCfg} onQuincena={() => { setShowSettings(false); setQuincenaVista("config"); }} />}
-      {quincenaVista === "detalle" && quincena && <QuincenaDetalle q={quincena} onClose={() => setQuincenaVista(null)} onConfigurar={() => setQuincenaVista("config:detalle")} onAddIngreso={addIngreso} onDeleteIngreso={deleteIngreso} historial={historialQ} pronostico={pronosticoQ} />}
+      {quincenaVista === "detalle" && quincena && <QuincenaDetalle sueldos={sueldosQ} consumo={consumoQ} deuda={deudaQ} ingresos={quincena.ingresos} onCambiarSueldo={cambiarSueldoPago} onClose={() => setQuincenaVista(null)} onConfigurar={() => setQuincenaVista("config:detalle")} onAddIngreso={addIngreso} onDeleteIngreso={deleteIngreso} historial={historialQ} />}
       {quincenaVista?.startsWith("config") && <QuincenaConfig cfg={quincenaCfg} onSave={saveQuincena} onClose={() => setQuincenaVista((v) => (v === "config:detalle" ? "detalle" : null))} />}
 
       <PilarTransicion transicion={showTransicion} onContinuar={() => {

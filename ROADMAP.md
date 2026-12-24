@@ -103,6 +103,7 @@ el navegador y todo es libre. La Fase C queda como historial.
 - [x] **[CC]** Quitar Pro, anuncios, compras y peticion de resena; temas y exportar CSV libres
 - [x] **[CC]** Quincena: sueldo, dias de cobro, cuanto salio / por pagar / te va a quedar (`src/lib/quincena.js`, 27 tests)
 - [ ] **[JUAN]** Correr `supabase/migracion_quincena.sql` en Supabase (mientras tanto el sueldo se guarda solo en el dispositivo)
+- [x] **[CC]** Quincena por sueldo: cuanto se puede gastar al dia, con cada pago en el sueldo que lo cubre (2026-12-24)
 - [ ] **[JUAN]** Correr `supabase/migration_rls_plantillas.sql` (seguridad de la tabla de plantillas)
 - [ ] **[CC]** Recordatorios de pago en la PWA (las notificaciones locales solo existian en Android)
 - [ ] **[CC]** Pendientes de la auditoria UX (M1-M5) y chip "+ Nueva" categoria en GastoForm (venian como v1.1.4)

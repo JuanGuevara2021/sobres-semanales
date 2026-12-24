@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { periodoQuincena, fechaDia, cicloQueSePaga, compromisosQuincena, calcularQuincena, proyeccionQuincena, historialQuincenas, pronosticoQuincenas } from "./quincena";
+import { periodoQuincena, fechaDia, cicloQueSePaga, compromisosQuincena, calcularQuincena, proyeccionQuincena, historialQuincenas, pronosticoQuincenas, sueldosQuincena, consumoPorCategoria, deudaPrestamos } from "./quincena";
 import { createWeekHelpers, toStr, fromStr } from "./config";
 
 /* "Hoy" fijo: miercoles 2026-11-18. Semana sabado-viernes → la actual
@@ -217,6 +217,86 @@ describe("calcularQuincena", () => {
   });
 });
 
+describe("sueldosQuincena", () => {
+  // cobra 15 y 30, la renta vence el 29
+  const DIC = new Date(2026, 11, 24);
+  const RENTA = pago({ id: "r", nombre: "Renta", monto_estimado: 7000, dia_pago: 29, medio_pago: "transferencia", categoria: "renta", con_siguiente_sueldo: true });
+  const CLASES = pago({ id: "a", nombre: "Clases", monto_estimado: 600, dia_pago: 7, dia_pago_2: 21, frecuencia: "quincenal", inicia_el: "2027-01-07" });
+  const AMEX = { id: "ax", nombre: "Tarjeta A", dia_corte: 6, dia_pago: 28, activo: true, estado_monto: 10000, estado_vence: "2026-12-28" };
+  const BBVA = { id: "bb", nombre: "Tarjeta B", dia_corte: 12, dia_pago: 4, activo: true, estado_monto: 8000, estado_vence: "2027-01-04" };
+  const PRESTAMO = { id: "i", fecha: "2026-12-28", monto: 10000, concepto: "Un familiar", tipo: "prestamo" };
+  const CASO = { sueldo: 20000, gastos: [gasto({ fecha: "2026-12-16", monto: 17700, medio_pago: "debito" })], ingresos: [PRESTAMO], pagos: [RENTA, CLASES], tarjetas: [AMEX, BBVA], weekOf, hoy: DIC };
+
+  it("la renta del 29 sale del sueldo del 30, no del que se acaba", () => {
+    const [ahora, sig] = sueldosQuincena(CASO);
+    expect(ahora.pagos.map((p) => p.nombre)).toEqual(["Pago Tarjeta A"]);
+    expect(sig.pagos.map((p) => p.nombre)).toEqual(["Renta", "Pago Tarjeta B", "Clases"]);
+  });
+
+  it("el prestamo por llegar cubre la tarjeta y no cuenta como dinero en mano", () => {
+    const [ahora] = sueldosQuincena(CASO);
+    expect(ahora.enMano).toBeCloseTo(2300, 6);
+    expect(ahora.libre).toBeCloseTo(2300, 6);
+    expect(ahora.dias).toBe(6);
+    expect(ahora.alDia).toBeCloseTo(2300 / 6, 6);
+  });
+
+  it("el siguiente sueldo descuenta renta, tarjeta y clases", () => {
+    const sig = sueldosQuincena(CASO)[1];
+    expect(sig.inicio).toBe("2026-12-30");
+    expect(sig.libre).toBeCloseTo(4400, 6);
+    expect(sig.dias).toBe(16);
+  });
+
+  it("al llegar el 30, la renta pagada ya no se aparta ni se descuenta dos veces", () => {
+    const pagada = gasto({ fecha: "2026-12-30", monto: 7000, medio_pago: "transferencia", categoria: "renta", nota: "Renta" });
+    const base = { ...CASO, ingresos: [], hoy: new Date(2026, 11, 31) };
+    const antes = sueldosQuincena(base)[0];
+    const despues = sueldosQuincena({ ...base, gastos: [...CASO.gastos, pagada] })[0];
+    expect(antes.pagos.some((p) => p.nombre === "Renta")).toBe(true);
+    expect(despues.pagos.some((p) => p.nombre === "Renta")).toBe(false);
+    expect(despues.libre).toBeCloseTo(antes.libre, 6);
+  });
+
+  it("si se paga en enero tambien se reconoce", () => {
+    const pagada = gasto({ fecha: "2027-01-02", monto: 7000, medio_pago: "transferencia", categoria: "renta", nota: "Renta" });
+    const s = sueldosQuincena({ ...CASO, gastos: [...CASO.gastos, pagada], hoy: new Date(2027, 0, 3) })[0];
+    expect(s.pagos.some((p) => p.nombre === "Renta")).toBe(false);
+  });
+
+  it("no espera un pago antes de su fecha de inicio", () => {
+    expect(sueldosQuincena(CASO)[0].pagos.some((p) => p.nombre === "Clases")).toBe(false);
+  });
+
+  it("lo que se carga a tarjeta no se aparta del sueldo", () => {
+    const tel = pago({ nombre: "Telefono", dia_pago: 25, medio_pago: "credito" });
+    expect(sueldosQuincena({ ...CASO, pagos: [tel] })[0].pagos.some((p) => p.nombre === "Telefono")).toBe(false);
+  });
+});
+
+describe("consumoPorCategoria y deudaPrestamos", () => {
+  it("cuenta credito, ignora pagos de deuda y los porcentajes suman 1", () => {
+    const c = consumoPorCategoria([
+      gasto({ fecha: "2026-12-16", monto: 300, categoria: "salud" }),
+      gasto({ fecha: "2026-12-17", monto: 100, categoria: "casa", medio_pago: "credito" }),
+      gasto({ fecha: "2026-12-17", monto: 9000, categoria: "tarjetas", medio_pago: "debito" }),
+      gasto({ fecha: "2026-12-10", monto: 50 }),
+    ], "2026-12-15", "2026-12-29");
+    expect(c).toMatchObject({ total: 400, credito: 100, inmediato: 300 });
+    expect(c.categorias.reduce((a, x) => a + x.pct, 0)).toBeCloseTo(1, 6);
+  });
+
+  it("la deuda baja con los pagos posteriores al prestamo, no con los de antes", () => {
+    const prestamo = [{ fecha: "2026-12-28", monto: 10000, tipo: "prestamo" }];
+    const pagos = [
+      gasto({ fecha: "2026-12-16", monto: 8000, medio_pago: "transferencia", nota: "Pago prestamo a un familiar" }),
+      gasto({ fecha: "2027-01-16", monto: 2500, medio_pago: "transferencia", nota: "Pago préstamo a un familiar" }),
+    ];
+    expect(deudaPrestamos(prestamo, pagos)).toBe(7500);
+    expect(deudaPrestamos([], pagos)).toBe(0);
+  });
+});
+
 describe("proyeccionQuincena", () => {
   it("proyecta el gasto diario a los dias que faltan", () => {
     const q = calcularQuincena({ ...BASE });                 // HOY = 18 nov, quincena 15–29
@@ -400,7 +480,7 @@ describe("calcularQuincena · ingresos", () => {
 
   it("suma varios ingresos de tipos distintos", () => {
     const q = calcularQuincena({ ...BASE, ingresos: [
-      ingreso({ monto: 8000, tipo: "prestamo", concepto: "Mi hermana" }),
+      ingreso({ monto: 8000, tipo: "prestamo", concepto: "Un familiar" }),
       ingreso({ monto: 700, tipo: "reembolso", concepto: "Companeros" }),
     ] });
     expect(q.extra).toBe(8700);

@@ -277,3 +277,19 @@ en el dispositivo y se sube sola despues.
 **Supuestos a validar con uso real**: (a) que Juan registra con `medio_pago = credito` y la
 tarjeta correcta lo que paga con tarjeta de credito; (b) que los dias de cobro no se recorren
 cuando caen en fin de semana.
+
+## 2026-12-24 — Quincena por sueldo: cada pago le toca al sueldo que lo cubre
+
+**Decisión:** la pantalla muestra tres sueldos (el actual y dos más) y una cifra principal:
+cuánto se puede gastar al día una vez apartados sus pagos (`sueldosQuincena`).
+
+**Alternativas:** seguir agrupando por fecha de vencimiento; proyectar con el ritmo de gasto.
+
+**Por qué:** la renta vence el 29 y se paga con el sueldo del 30; por fecha, la quincena salía
+en negativo aunque el dinero alcanzara. Los pagos marcados `con_siguiente_sueldo` pasan al que sigue.
+
+**Reglas:**
+- Si la tarjeta tiene `estado_monto` para la fecha `estado_vence`, manda sobre el estimado.
+- `inicia_el`: un pago fijo no se espera antes de esa fecha.
+- Un ingreso con fecha futura cuenta para lo libre, pero la pantalla avisa que aún no llega.
+- Ningún sueldo arrastra lo que sobre del anterior, y los préstamos por devolver no se apartan solos.

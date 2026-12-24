@@ -100,13 +100,16 @@ export function compromisosQuincena({ pagos = [], tarjetas = [], msi = [], gasto
 
     const base = {
       tipo: "fijo", id: p.id, nombre: p.nombre, categoria: p.categoria,
-      aCredito: p.medio_pago === "credito", viaSobre: !!p.destino_sobre_id,
+      aCredito: p.medio_pago === "credito", viaSobre: !!p.destino_sobre_id, frecuencia: p.frecuencia,
     };
-    const agregar = (fecha, gasto) => lista.push({
-      ...base, fecha: toStr(fecha),
-      monto: gasto ? num(gasto.monto) : num(p.monto_estimado),
-      estado: estadoDe(!!gasto, fecha, h),
-    });
+    const agregar = (fecha, gasto) => {
+      if (p.inicia_el && toStr(fecha) < p.inicia_el) return; // aun no empieza
+      lista.push({
+        ...base, fecha: toStr(fecha), conSiguiente: !!p.con_siguiente_sueldo,
+        monto: gasto ? num(gasto.monto) : num(p.monto_estimado),
+        estado: estadoDe(!!gasto, fecha, h),
+      });
+    };
     const delPago = gastos.filter((g) => g.nota === p.nombre);
 
     if (p.frecuencia === "semanal") {
@@ -143,6 +146,9 @@ export function compromisosQuincena({ pagos = [], tarjetas = [], msi = [], gasto
       let detalle = null;
       if (gasto) {
         monto = num(gasto.monto);
+      } else if (t.estado_vence === toStr(f) && t.estado_monto != null) {
+        monto = num(t.estado_monto); // el estado de cuenta manda sobre el estimado
+        detalle = { estadoDeCuenta: true };
       } else {
         const msiMes = calcEstimadoTarjeta(t, gastos, msi, pagos, false, f).total;
         let compras = 0;
@@ -168,6 +174,87 @@ export function compromisosQuincena({ pagos = [], tarjetas = [], msi = [], gasto
   }
 
   return lista.sort((a, b) => (a.fecha === b.fecha ? a.nombre.localeCompare(b.nombre) : a.fecha < b.fecha ? -1 : 1));
+}
+
+/* ------------------------------------------------------------
+   Sueldo por sueldo: cada pago le toca al sueldo que de verdad lo cubre.
+
+   La fecha de vencimiento no basta: la renta vence el 29 y se paga con el
+   sueldo del 30. Los pagos marcados con_siguiente_sueldo salen de su quincena
+   y entran en la que sigue.
+
+   El primero es el sueldo en curso y parte del dinero que hay hoy; los demas
+   parten del sueldo completo. Ninguno arrastra lo que sobre del anterior.
+   ------------------------------------------------------------ */
+export function sueldosQuincena({ sueldo = 0, dia1 = 15, dia2 = 30, gastos = [], ingresos = [], pagos = [], tarjetas = [], msi = [], weekOf, diaInicioSemana = 6, hoy = new Date(), cuantos = 3 }) {
+  const h = soloDia(hoy);
+  const hoyStr = toStr(h);
+  const suma = (arr) => arr.reduce((a, x) => a + num(x.monto), 0);
+  const compromisosDe = (p) => compromisosQuincena({ pagos, tarjetas, msi, gastos, inicio: p.inicio, fin: p.fin, hoy, weekOf, diaInicioSemana });
+  /* Un pago que se corrio al siguiente sueldo puede registrarse ya en otro mes */
+  const pagadoTarde = (c) => gastos.some((g) => g.nota === c.nombre && Math.abs(diffDias(fromStr(c.fecha), fromStr(g.fecha))) <= 10);
+
+  const actual = periodoQuincena(h, dia1, dia2);
+  let anterior = compromisosDe(periodoQuincena(addDays(fromStr(actual.inicio), -1), dia1, dia2));
+  let periodo = actual;
+  const sueldos = [];
+
+  for (let k = 0; k < cuantos; k++) {
+    const propios = compromisosDe(periodo);
+    const heredados = anterior.filter((c) => c.conSiguiente && c.estado !== "pagado" && !pagadoTarde(c));
+    const porPagar = [...heredados, ...propios.filter((c) => !c.conSiguiente && c.estado !== "pagado")]
+      .filter((c) => !c.aCredito) // lo que va a tarjeta sale al pagar la tarjeta
+      .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
+
+    const entradas = ingresos.filter((i) => i.fecha >= periodo.inicio && i.fecha <= periodo.fin);
+    const porEntrar = entradas.filter((i) => i.fecha > hoyStr);
+    const esActual = k === 0;
+    const salio = esActual
+      ? suma(gastos.filter((g) => g.fecha >= periodo.inicio && g.fecha <= periodo.fin && g.medio_pago !== "credito"))
+      : 0;
+    const enMano = num(sueldo) + suma(entradas) - suma(porEntrar) - salio;
+    const apartado = suma(porPagar);
+    const libre = enMano + suma(porEntrar) - apartado;
+    const dias = esActual ? periodo.diasRestantes : periodo.diasTotales;
+
+    sueldos.push({
+      inicio: periodo.inicio, fin: periodo.fin, siguienteCobro: periodo.siguienteCobro,
+      esActual, dias, enMano, porEntrar, apartado, libre, alDia: libre / Math.max(1, dias), pagos: porPagar,
+    });
+    anterior = propios;
+    periodo = periodoQuincena(fromStr(periodo.siguienteCobro), dia1, dia2);
+  }
+  return sueldos;
+}
+
+/* En que se ha gastado: consumo real, con credito y sin pagos de deuda */
+export function consumoPorCategoria(gastos = [], inicio, fin) {
+  const mapa = {};
+  let total = 0;
+  let credito = 0;
+  for (const g of gastos) {
+    if (g.fecha < inicio || g.fecha > fin || g.categoria === "tarjetas") continue;
+    const m = num(g.monto);
+    mapa[g.categoria] = (mapa[g.categoria] || 0) + m;
+    total += m;
+    if (g.medio_pago === "credito") credito += m;
+  }
+  const categorias = Object.entries(mapa)
+    .map(([categoria, monto]) => ({ categoria, monto, pct: total > 0 ? monto / total : 0 }))
+    .sort((a, b) => b.monto - a.monto);
+  return { total, credito, inmediato: total - credito, categorias };
+}
+
+/* Lo que se debe de prestamos: lo que entro como prestamo menos los pagos
+   registrados desde entonces ("Pago prestamo ..."). */
+export function deudaPrestamos(ingresos = [], gastos = []) {
+  const prestamos = ingresos.filter((i) => i.tipo === "prestamo");
+  if (!prestamos.length) return 0;
+  const desde = prestamos.reduce((a, i) => (i.fecha < a ? i.fecha : a), prestamos[0].fecha);
+  const pagado = gastos
+    .filter((g) => g.fecha >= desde && g.medio_pago !== "credito" && /^pago pr[eé]stamo/i.test(g.nota || ""))
+    .reduce((a, g) => a + num(g.monto), 0);
+  return Math.max(0, prestamos.reduce((a, i) => a + num(i.monto), 0) - pagado);
 }
 
 /* Lo que falta gastar del plan de sobres de hoy al fin de la quincena:

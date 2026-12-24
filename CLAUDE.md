@@ -68,6 +68,8 @@ UI en `src/components/Quincena.jsx`. Reglas (detalle en `docs/DECISIONES.md`):
 - Una compra **a credito** no baja el sueldo de esta quincena (se informa aparte): sale al pagar la tarjeta.
 - "Por pagar" = pagos recurrentes y de tarjeta con fecha en la quincena y sin gasto registrado.
 - "Te va a quedar" = sueldo - ya salio - por pagar. "Libre de verdad" resta ademas el plan de sobres pendiente.
+- La pantalla va **por sueldo** (`sueldosQuincena`): cada pago le toca al sueldo que lo cubre (`pagos_recurrentes.con_siguiente_sueldo`), y la cifra principal es cuanto se puede gastar al dia.
+- `tarjetas.estado_monto` manda sobre el estimado para el pago que vence en `estado_vence`; `pagos_recurrentes.inicia_el` = no esperar el pago antes de esa fecha.
 
 ## Modelo de datos v3 (post Fase C1)
 
