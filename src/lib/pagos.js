@@ -1,41 +1,63 @@
-import { toStr, fromStr } from "./config";
+import { toStr, fromStr, addDays, fechaDia } from "./config";
 
 /* ============================================================
    Logica pura de pagos recurrentes, tarjetas y MSI
    (sin Supabase; `hoy` inyectable para poder testear)
    ============================================================ */
 
+const soloDia = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const diffDias = (a, b) => Math.round((soloDia(b) - soloDia(a)) / 86400000);
+const norm = (t) => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
 /* ---------- pagos recurrentes ---------- */
+/* A que vencimiento corresponde un pago hecho en `fecha`: el primero que no
+   tenga mas de `gracia` dias de vencido. Comparar por mes calendario fallaba en
+   los bordes: la renta del 29 pagada el dia 1 se tomaba como la del mes nuevo. */
+function vencimientoDe(fecha, dias, gracia) {
+  const g = fromStr(fecha);
+  const candidatos = [];
+  for (let m = -1; m <= 2; m++) for (const d of dias) candidatos.push(fechaDia(g.getFullYear(), g.getMonth() + m, d));
+  candidatos.sort((a, b) => a - b);
+  return toStr(candidatos.find((f) => diffDias(f, g) <= gracia));
+}
+
+const diasDe = (p) => (p.frecuencia === "quincenal" ? [p.dia_pago || 1, p.dia_pago_2 || 15] : [p.dia_pago || 1]);
+
+/* El gasto que liquida el pago fijo que vence en `f` (Date), o undefined */
+export function gastoDePago(p, f, gastos, weekOf) {
+  const vence = toStr(f);
+  return gastos.find((g) => {
+    if (norm(g.nota) !== norm(p.nombre)) return false;
+    if (p.frecuencia === "semanal") return weekOf(g.fecha) === weekOf(vence);
+    return vencimientoDe(g.fecha, diasDe(p), p.frecuencia === "quincenal" ? 5 : 10) === vence;
+  });
+}
+
+/* Vencimientos de -2 a +3 dias de hoy, aunque caigan en otro mes */
+function vencimientosCerca(dias, hoy) {
+  const out = [];
+  for (let m = -1; m <= 1; m++) for (const d of dias) out.push(fechaDia(hoy.getFullYear(), hoy.getMonth() + m, d));
+  return out.filter((f) => { const d = diffDias(hoy, f); return d >= -2 && d <= 3; }).sort((a, b) => a - b);
+}
+
 export function getPagosProximos(pagos, gastos, weekStartOf, weekOf, hoy = new Date()) {
-  const diaHoy = hoy.getDate();
-  const diaSemHoy = hoy.getDay();
-  const mesHoy = hoy.getMonth();
-  const anioHoy = hoy.getFullYear();
-  const wsHoy = toStr(weekStartOf(hoy));
-  const cercaDeDia = (dia) => { const d = dia - diaHoy; return d >= -2 && d <= 3; };
+  const hoyStr = toStr(hoy);
   return pagos.flatMap((p) => {
-    if (!p.activo) return [];
-    if (p.categoria === "tarjetas") return [];
-    if (p.pospuesto_hasta && p.pospuesto_hasta >= toStr(hoy)) return [];
+    if (!p.activo || p.categoria === "tarjetas") return [];
+    if (p.pospuesto_hasta && p.pospuesto_hasta >= hoyStr) return [];
+    let fechas;
     if (p.frecuencia === "semanal") {
-      if (p.dia_pago != null && diaSemHoy !== p.dia_pago) return [];
-      if (gastos.some((g) => g.nota === p.nombre && weekOf(g.fecha) === wsHoy)) return [];
-      return [{ ...p, _diaProximo: p.dia_pago }];
+      // el dia que toca y hasta 2 despues, sin salirse de la semana
+      const inicio = weekStartOf(hoy);
+      const f = p.dia_pago == null ? hoy : addDays(inicio, (p.dia_pago - inicio.getDay() + 7) % 7);
+      const atraso = diffDias(f, hoy);
+      fechas = atraso >= 0 && atraso <= 2 ? [f] : [];
+    } else {
+      fechas = vencimientosCerca(diasDe(p), hoy);
     }
-    if (p.frecuencia === "quincenal") {
-      const dia1 = p.dia_pago || 1;
-      const dia2 = p.dia_pago_2 || 15;
-      if (!cercaDeDia(dia1) && !cercaDeDia(dia2)) return [];
-      const pagosEsteMes = gastos.filter((g) => g.nota === p.nombre && fromStr(g.fecha).getMonth() === mesHoy && fromStr(g.fecha).getFullYear() === anioHoy);
-      const medio = Math.round((dia1 + dia2) / 2);
-      if (cercaDeDia(dia1) && !pagosEsteMes.some((g) => fromStr(g.fecha).getDate() <= medio)) return [{ ...p, _diaProximo: dia1 }];
-      if (cercaDeDia(dia2) && !pagosEsteMes.some((g) => fromStr(g.fecha).getDate() > medio)) return [{ ...p, _diaProximo: dia2 }];
-      return [];
-    }
-    const dia = p.dia_pago || 1;
-    if (!cercaDeDia(dia)) return [];
-    if (gastos.some((g) => g.nota === p.nombre && fromStr(g.fecha).getMonth() === mesHoy && fromStr(g.fecha).getFullYear() === anioHoy)) return [];
-    return [{ ...p, _diaProximo: dia }];
+    const f = fechas.find((x) => !(p.inicia_el && toStr(x) < p.inicia_el) && !gastoDePago(p, x, gastos, weekOf));
+    if (!f) return [];
+    return [{ ...p, _diaProximo: p.frecuencia === "semanal" ? null : f.getDate() }];
   });
 }
 
@@ -59,43 +81,67 @@ export function calcEstimadoTarjeta(tarjeta, gastos, msiList, pagosRec, pagoEste
   return { msi: msiMensual, numMSI, total: msiMensual };
 }
 
-/* Cuanto va pagado y cuanto falta del estado de cuenta capturado en la tarjeta.
-   Suma TODOS los pagos desde el corte: un abono no liquida la tarjeta, y el
-   pago puede hacerse en un mes distinto al del vencimiento (31 dic / 4 ene).
-   null si la tarjeta no tiene estado de cuenta. */
-export function saldoEstado(tarjeta, gastos) {
-  if (tarjeta.estado_monto == null || !tarjeta.estado_vence) return null;
-  const vence = fromStr(tarjeta.estado_vence);
-  const corteDelMes = (mes) => {
-    const ultimo = new Date(vence.getFullYear(), mes + 1, 0).getDate();
-    return new Date(vence.getFullYear(), mes, Math.min(tarjeta.dia_corte || 1, ultimo));
-  };
-  const m = vence.getMonth();
-  const mesCorte = corteDelMes(m) <= vence ? m : m - 1;
-  const corte = toStr(corteDelMes(mesCorte));
-  const siguienteCorte = toStr(corteDelMes(mesCorte + 1));
-  const pagado = gastos
-    .filter((g) => g.categoria === "tarjetas" && g.medio_pago !== "credito" && g.fecha > corte && g.fecha <= siguienteCorte &&
-      (g.tarjeta_id ? g.tarjeta_id === tarjeta.id : g.nota === `Pago ${tarjeta.nombre}`))
-    .reduce((a, g) => a + Number(g.monto), 0);
-  const falta = Number(tarjeta.estado_monto) - pagado;
-  return { pagado, falta: falta < 1 ? 0 : falta }; // el formulario redondea a pesos
+/* Ciclo de la tarjeta que se liquida en `fechaPago`: el que cerro en el
+   ultimo corte en o antes de esa fecha. */
+export function cicloQueSePaga(diaCorte, fechaPago) {
+  let fin = fechaDia(fechaPago.getFullYear(), fechaPago.getMonth(), diaCorte);
+  if (fin > fechaPago) fin = fechaDia(fechaPago.getFullYear(), fechaPago.getMonth() - 1, diaCorte);
+  const corteAnterior = fechaDia(fin.getFullYear(), fin.getMonth() - 1, diaCorte);
+  return { inicio: toStr(addDays(corteAnterior, 1)), fin: toStr(fin) };
 }
 
-export function getTarjetaRecordatorios(tarjetas, pagosRec, gastos, hoy = new Date()) {
-  const diaHoy = hoy.getDate();
-  const mesHoy = hoy.getMonth();
-  const anioHoy = hoy.getFullYear();
-  return tarjetas.filter((t) => {
-    if (!t.activo || !t.dia_pago) return false;
-    const diff = t.dia_pago - diaHoy;
-    if (diff < -2 || diff > 3) return false;
-    if (t.estado_vence === toStr(new Date(anioHoy, mesHoy, t.dia_pago))) {
-      const estado = saldoEstado(t, gastos);
-      if (estado) return estado.falta > 0;
-    }
-    const notaPago = `Pago ${t.nombre}`;
-    return !gastos.some((g) => g.nota === notaPago && fromStr(g.fecha).getMonth() === mesHoy && fromStr(g.fecha).getFullYear() === anioHoy);
+/* Pagos hechos a la tarjeta para el vencimiento `f`: desde que cerro el corte
+   hasta el siguiente. Se ligan por tarjeta_id; la nota "Pago <tarjeta>" es el
+   plan B. Lo pagado con credito no cuenta: una disposicion de efectivo tambien
+   es categoria 'tarjetas' y no es un pago. */
+function pagosDeTarjeta(t, f, gastos) {
+  let enVentana;
+  if (t.dia_corte) {
+    const corte = cicloQueSePaga(t.dia_corte, f).fin;
+    const c = fromStr(corte);
+    const siguiente = toStr(fechaDia(c.getFullYear(), c.getMonth() + 1, t.dia_corte));
+    enVentana = (g) => g.fecha > corte && g.fecha <= siguiente;
+  } else {
+    enVentana = (g) => vencimientoDe(g.fecha, [t.dia_pago], 10) === toStr(f);
+  }
+  return gastos.filter((g) => g.categoria === "tarjetas" && g.medio_pago !== "credito" && enVentana(g) &&
+    (g.tarjeta_id ? g.tarjeta_id === t.id : norm(g.nota) === norm(`Pago ${t.nombre}`)));
+}
+
+/* Unica fuente de "cuanto hay que pagar de esta tarjeta en `f`": la usan la
+   Quincena, los avisos de Semana y la pestaña Pagos, para que digan lo mismo.
+   Con estado de cuenta manda el estado y un abono solo baja lo que falta; sin
+   el, se estima con mensualidades + compras del corte. */
+export function pagoTarjeta(t, f, { gastos = [], msi = [], pagos = [] } = {}) {
+  const abonado = pagosDeTarjeta(t, f, gastos).reduce((a, g) => a + Number(g.monto), 0);
+  if (t.estado_monto != null && t.estado_vence === toStr(f)) {
+    const falta = Number(t.estado_monto) - abonado;
+    const pagado = falta < 1; // tolera el redondeo a pesos
+    return { pagado, monto: pagado ? abonado : falta, detalle: { estadoDeCuenta: true, abonado: pagado ? 0 : abonado } };
+  }
+  if (abonado > 0) return { pagado: true, monto: abonado, detalle: null };
+  const msiMes = calcEstimadoTarjeta(t, gastos, msi, pagos, false, f).total;
+  let compras = 0;
+  if (t.dia_corte) {
+    const ciclo = cicloQueSePaga(t.dia_corte, f);
+    compras = gastos
+      .filter((g) => g.medio_pago === "credito" && g.tarjeta_id === t.id && g.fecha >= ciclo.inicio && g.fecha <= ciclo.fin)
+      .reduce((a, g) => a + Number(g.monto), 0);
+  }
+  let monto = msiMes + compras;
+  if (monto === 0) {
+    const rec = pagos.find((p) => p.activo && p.categoria === "tarjetas" && p.tarjeta_id === t.id);
+    if (rec) monto = Number(rec.monto_estimado) || 0;
+  }
+  return { pagado: false, monto, detalle: { msi: msiMes, compras } };
+}
+
+/* Tarjetas por vencer (-2 a +3 dias) sin liquidar, con la fecha que les toca */
+export function getTarjetaRecordatorios(tarjetas, gastos, hoy = new Date()) {
+  return tarjetas.flatMap((t) => {
+    if (!t.activo || !t.dia_pago) return [];
+    const f = vencimientosCerca([t.dia_pago], hoy).find((x) => !pagoTarjeta(t, x, { gastos }).pagado);
+    return f ? [{ ...t, _vence: f }] : [];
   });
 }
 

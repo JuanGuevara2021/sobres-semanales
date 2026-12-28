@@ -303,3 +303,19 @@ conserva ese saldo negativo en vez de reiniciar a 0.
 
 **Por qué:** el rescate reiniciaba el sobre aunque no hubiera Ahorro que pagara; el gasto de más
 desaparecía y el sobre amanecía completo. Con sobre Ahorro la regla v2.2 no cambia.
+
+## 2026-12-28 — Auditoría: reglas que cambiaron
+
+- **Un pago vencido no desaparece al cobrar.** Pasa al sueldo en curso, junto con el dinero que
+  había sobrado para cubrirlo (nunca más que eso).
+- **A qué vencimiento pertenece un pago**: al primero con hasta 10 días de vencido (5 si es
+  quincenal). Antes se comparaba el mes calendario y la renta del 29 pagada el día 1 contaba como la nueva.
+- **Una sola función para lo que se debe de cada tarjeta** (`pagoTarjeta`): la usan Quincena, los
+  avisos y Pagos. Antes el aviso proponía solo las mensualidades y se registraban pagos incompletos.
+- **Pagar deudas no es gasto**: los pagos de tarjetas y préstamos van aparte en los totales de Semana,
+  Libreta y Análisis, porque la compra ya se contó.
+- **Gasto anotado en la última semana cerrada**: ajusta el saldo del sobre y el cierre
+  (`ajustarUltimoCierre`). Las semanas más viejas no se recalculan.
+- **Quitar un sobre lo archiva**, aunque tenga gastos; estos conservan su nombre.
+- El presupuesto semanal es siempre la suma de los sobres; `cuentas.presupuesto_semanal` ya no se usa.
+- `npm test` corre ESLint antes: atrapa variables inexistentes, que Vite compila sin avisar.

@@ -32,6 +32,15 @@ export const toStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d
 export const fromStr = (s) => { const [y, m, dd] = s.split("-").map(Number); return new Date(y, m - 1, dd); };
 export const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
+/* Fecha del `dia` dentro del mes; si el mes no tiene ese dia (30 en febrero,
+   31 en abril) usa el ultimo dia del mes. `mes` puede desbordarse (-1, 12). */
+export function fechaDia(anio, mes, dia) {
+  const base = new Date(anio, mes, 1);
+  const y = base.getFullYear();
+  const m = base.getMonth();
+  return new Date(y, m, Math.min(Math.max(1, dia), new Date(y, m + 1, 0).getDate()));
+}
+
 export function createWeekHelpers(diaInicio = 6) {
   const weekStartOf = (d) => addDays(d, -((d.getDay() - diaInicio + 7) % 7));
   const weekOf = (fechaStr) => toStr(weekStartOf(fromStr(fechaStr)));

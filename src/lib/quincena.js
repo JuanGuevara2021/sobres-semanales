@@ -1,5 +1,7 @@
-import { toStr, fromStr, addDays } from "./config";
-import { calcEstimadoTarjeta, saldoEstado } from "./pagos";
+import { toStr, fromStr, addDays, fechaDia } from "./config";
+import { cicloQueSePaga, gastoDePago, pagoTarjeta } from "./pagos";
+
+export { fechaDia, cicloQueSePaga };
 
 /* ============================================================
    Logica pura de la QUINCENA (sin Supabase; `hoy` inyectable)
@@ -18,18 +20,8 @@ import { calcEstimadoTarjeta, saldoEstado } from "./pagos";
    ============================================================ */
 
 const soloDia = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-const diasEnMes = (anio, mes) => new Date(anio, mes + 1, 0).getDate();
 const diffDias = (a, b) => Math.round((soloDia(b) - soloDia(a)) / 86400000);
 const num = (x) => Number(x) || 0;
-
-/* Fecha del `dia` dentro del mes; si el mes no tiene ese dia (30 en febrero,
-   31 en abril) usa el ultimo dia del mes. `mes` puede desbordarse (-1, 12). */
-export function fechaDia(anio, mes, dia) {
-  const base = new Date(anio, mes, 1);
-  const y = base.getFullYear();
-  const m = base.getMonth();
-  return new Date(y, m, Math.min(Math.max(1, dia), diasEnMes(y, m)));
-}
 
 /* Quincena en curso: del ultimo dia de cobro (<= hoy) al dia anterior al
    siguiente cobro. dia 31 = "fin de mes". */
@@ -64,20 +56,6 @@ function ocurrenciasDia(dia, inicio, fin) {
   return out;
 }
 
-const mismoMes = (fechaStr, f) => {
-  const g = fromStr(fechaStr);
-  return g.getMonth() === f.getMonth() && g.getFullYear() === f.getFullYear();
-};
-
-/* Ciclo de la tarjeta que se liquida en `fechaPago`: el que cerro en el
-   ultimo corte en o antes de esa fecha. */
-export function cicloQueSePaga(diaCorte, fechaPago) {
-  let fin = fechaDia(fechaPago.getFullYear(), fechaPago.getMonth(), diaCorte);
-  if (fin > fechaPago) fin = fechaDia(fechaPago.getFullYear(), fechaPago.getMonth() - 1, diaCorte);
-  const corteAnterior = fechaDia(fin.getFullYear(), fin.getMonth() - 1, diaCorte);
-  return { inicio: toStr(addDays(corteAnterior, 1)), fin: toStr(fin) };
-}
-
 function estadoDe(pagado, fecha, hoy) {
   if (pagado) return "pagado";
   return fecha < hoy ? "vencido" : "pendiente";
@@ -110,65 +88,23 @@ export function compromisosQuincena({ pagos = [], tarjetas = [], msi = [], gasto
         estado: estadoDe(!!gasto, fecha, h),
       });
     };
-    const delPago = gastos.filter((g) => g.nota === p.nombre);
+    const pagar = (f) => agregar(f, gastoDePago(p, f, gastos, weekOf));
 
     if (p.frecuencia === "semanal") {
       const diaSem = p.dia_pago != null ? p.dia_pago : diaInicioSemana;
-      for (let f = ini; f <= fn; f = addDays(f, 1)) {
-        if (f.getDay() !== diaSem) continue;
-        const semana = weekOf(toStr(f));
-        agregar(f, delPago.find((g) => weekOf(g.fecha) === semana));
-      }
+      for (let f = ini; f <= fn; f = addDays(f, 1)) if (f.getDay() === diaSem) pagar(f);
     } else if (p.frecuencia === "quincenal") {
-      const d1 = p.dia_pago || 1;
-      const d2 = p.dia_pago_2 || 15;
-      const medio = Math.round((d1 + d2) / 2);
-      for (const f of ocurrenciasDia(d1, ini, fn)) agregar(f, delPago.find((g) => mismoMes(g.fecha, f) && fromStr(g.fecha).getDate() <= medio));
-      for (const f of ocurrenciasDia(d2, ini, fn)) agregar(f, delPago.find((g) => mismoMes(g.fecha, f) && fromStr(g.fecha).getDate() > medio));
+      for (const d of [p.dia_pago || 1, p.dia_pago_2 || 15]) ocurrenciasDia(d, ini, fn).forEach(pagar);
     } else {
-      for (const f of ocurrenciasDia(p.dia_pago || 1, ini, fn)) agregar(f, delPago.find((g) => mismoMes(g.fecha, f)));
+      ocurrenciasDia(p.dia_pago || 1, ini, fn).forEach(pagar);
     }
   }
 
   for (const t of tarjetasConPago) {
-    const notaPago = `Pago ${t.nombre}`;
     for (const f of ocurrenciasDia(t.dia_pago, ini, fn)) {
-      /* Ligar el pago por tarjeta_id cuando el gasto lo trae; la nota exacta
-         "Pago <tarjeta>" queda de plan B para registros viejos. Antes solo
-         miraba la nota, asi que un pago bien capturado con otro texto se
-         seguia viendo como pendiente.
-         Se excluye lo pagado con la tarjeta misma: una disposicion de efectivo
-         tambien es categoria 'tarjetas' y no es un pago. */
-      const gasto = gastos.find((g) =>
-        mismoMes(g.fecha, f) && g.categoria === "tarjetas" && g.medio_pago !== "credito" &&
-        (g.tarjeta_id ? g.tarjeta_id === t.id : g.nota === notaPago));
-      const estado = t.estado_vence === toStr(f) ? saldoEstado(t, gastos) : null;
-      const pagado = estado ? estado.falta === 0 : !!gasto;
-      let monto = 0;
-      let detalle = null;
-      if (estado) { // el estado de cuenta manda: un abono solo baja lo que falta
-        monto = pagado ? estado.pagado : estado.falta;
-        detalle = { estadoDeCuenta: true, abonado: pagado ? 0 : estado.pagado };
-      } else if (gasto) {
-        monto = num(gasto.monto);
-      } else {
-        const msiMes = calcEstimadoTarjeta(t, gastos, msi, pagos, false, f).total;
-        let compras = 0;
-        if (t.dia_corte) {
-          const ciclo = cicloQueSePaga(t.dia_corte, f);
-          compras = gastos
-            .filter((g) => g.medio_pago === "credito" && g.tarjeta_id === t.id && g.fecha >= ciclo.inicio && g.fecha <= ciclo.fin)
-            .reduce((a, g) => a + num(g.monto), 0);
-        }
-        monto = msiMes + compras;
-        detalle = { msi: msiMes, compras };
-        if (monto === 0) {
-          const rec = pagos.find((p) => p.activo && p.categoria === "tarjetas" && p.tarjeta_id === t.id);
-          if (rec) monto = num(rec.monto_estimado);
-        }
-      }
+      const { pagado, monto, detalle } = pagoTarjeta(t, f, { gastos, msi, pagos });
       lista.push({
-        tipo: "tarjeta", id: t.id, nombre: notaPago, categoria: "tarjetas",
+        tipo: "tarjeta", id: t.id, nombre: `Pago ${t.nombre}`, categoria: "tarjetas",
         aCredito: false, viaSobre: false, fecha: toStr(f), monto, detalle,
         estado: estadoDe(pagado, f, h),
       });
@@ -186,35 +122,40 @@ export function compromisosQuincena({ pagos = [], tarjetas = [], msi = [], gasto
    y entran en la que sigue.
 
    El primero es el sueldo en curso y parte del dinero que hay hoy; los demas
-   parten del sueldo completo. Ninguno arrastra lo que sobre del anterior.
+   parten del sueldo completo. Lo que sobro del anterior no se suma, salvo lo que
+   cubre un pago que se quedo vencido.
    ------------------------------------------------------------ */
 export function sueldosQuincena({ sueldo = 0, dia1 = 15, dia2 = 30, gastos = [], ingresos = [], pagos = [], tarjetas = [], msi = [], weekOf, diaInicioSemana = 6, hoy = new Date(), cuantos = 3 }) {
   const h = soloDia(hoy);
   const hoyStr = toStr(h);
   const suma = (arr) => arr.reduce((a, x) => a + num(x.monto), 0);
   const compromisosDe = (p) => compromisosQuincena({ pagos, tarjetas, msi, gastos, inicio: p.inicio, fin: p.fin, hoy, weekOf, diaInicioSemana });
-  /* Un pago que se corrio al siguiente sueldo puede registrarse ya en otro mes */
-  const pagadoTarde = (c) => gastos.some((g) => g.nota === c.nombre && Math.abs(diffDias(fromStr(c.fecha), fromStr(g.fecha))) <= 10);
-
   const actual = periodoQuincena(h, dia1, dia2);
-  let anterior = compromisosDe(periodoQuincena(addDays(fromStr(actual.inicio), -1), dia1, dia2));
+  const previo = periodoQuincena(addDays(fromStr(actual.inicio), -1), dia1, dia2);
+  let anterior = compromisosDe(previo);
+  const entre = (arr, p) => arr.filter((x) => x.fecha >= p.inicio && x.fecha <= p.fin);
+  const sinCredito = (arr) => arr.filter((g) => g.medio_pago !== "credito");
   let periodo = actual;
   const sueldos = [];
 
   for (let k = 0; k < cuantos; k++) {
     const propios = compromisosDe(periodo);
-    const heredados = anterior.filter((c) => c.conSiguiente && c.estado !== "pagado" && !pagadoTarde(c));
+    const esActual = k === 0;
+    /* Un pago vencido no desaparece al cobrar: se sigue debiendo. Solo al sueldo
+       en curso; de los siguientes se supone que el anterior los cubrio. */
+    const heredados = anterior.filter((c) => c.estado !== "pagado" && !c.aCredito && c.monto > 0 && (c.conSiguiente || esActual));
+    const vencido = suma(heredados.filter((c) => !c.conSiguiente));
+    /* ...y el dinero que se habia guardado para eso tampoco desaparece */
+    const sobroAntes = esActual ? num(sueldo) + suma(entre(ingresos, previo)) - suma(sinCredito(entre(gastos, previo))) : 0;
+    const arrastre = Math.min(vencido, Math.max(0, sobroAntes));
     const porPagar = [...heredados, ...propios.filter((c) => !c.conSiguiente && c.estado !== "pagado")]
       .filter((c) => !c.aCredito) // lo que va a tarjeta sale al pagar la tarjeta
       .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
 
-    const entradas = ingresos.filter((i) => i.fecha >= periodo.inicio && i.fecha <= periodo.fin);
+    const entradas = entre(ingresos, periodo);
     const porEntrar = entradas.filter((i) => i.fecha > hoyStr);
-    const esActual = k === 0;
-    const salio = esActual
-      ? suma(gastos.filter((g) => g.fecha >= periodo.inicio && g.fecha <= periodo.fin && g.medio_pago !== "credito"))
-      : 0;
-    const enMano = num(sueldo) + suma(entradas) - suma(porEntrar) - salio;
+    const salio = esActual ? suma(sinCredito(entre(gastos, periodo))) : 0;
+    const enMano = num(sueldo) + arrastre + suma(entradas) - suma(porEntrar) - salio;
     const apartado = suma(porPagar);
     const libre = enMano + suma(porEntrar) - apartado;
     const dias = esActual ? periodo.diasRestantes : periodo.diasTotales;

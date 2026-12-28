@@ -1,4 +1,4 @@
-import { toStr } from "./config";
+import { toStr, fromStr } from "./config";
 
 /* ============================================================
    Logica pura del cierre semanal v2.2 (sin Supabase, testeable)
@@ -24,7 +24,10 @@ export function calcularCierres({ sobres, gastos, cierresExistentes, weekStartOf
     .filter((ws) => ws < todayWS)
     .sort();
   const hayAhorro = sobres.some((s) => s.es_ahorro);
-  const yaCerradas = new Set(cierresExistentes.map((c) => c.semana));
+  /* Por traslape y no por fecha exacta: si cambia el dia en que empieza la semana,
+     las semanas viejas quedan recorridas y se volverian a cerrar todas. */
+  const inicios = cierresExistentes.map((c) => fromStr(c.semana).getTime());
+  const yaCerrada = (ws) => inicios.some((t) => Math.abs(fromStr(ws).getTime() - t) < 6.5 * 86400000);
 
   // Saldo corriente por sobre (arranca del valor en BD)
   const saldoR = {};
@@ -32,7 +35,7 @@ export function calcularCierres({ sobres, gastos, cierresExistentes, weekStartOf
 
   const nuevos = [];
   for (const ws of semanasConGastos) {
-    if (yaCerradas.has(ws)) continue;
+    if (yaCerrada(ws)) continue;
     const detalle = sobres
       .filter((s) => !s.es_ahorro)
       .map((s) => {
@@ -82,4 +85,45 @@ export function calcularCierres({ sobres, gastos, cierresExistentes, weekStartOf
   }
 
   return { nuevos, saldosActualizados, ahorroActualizado, totalAhorrado };
+}
+
+/* Gasto agregado, editado o borrado en la ultima semana ya cerrada (tipico: anotar
+   el sabado lo del viernes). El cierre ya habia calculado el saldo, asi que sin esto
+   ese gasto no descontaba de ningun lado. Solo la ultima: los saldos de semanas mas
+   viejas ya se movieron o se ajustaron a mano.
+   `cambios`: [{ gasto, signo }] con +1 si entra y -1 si sale. Devuelve null si no toca. */
+export function ajustarUltimoCierre({ cierres, sobres, cambios, weekOf }) {
+  const cierre = cierres.reduce((a, c) => (!a || c.semana > a.semana ? c : a), null);
+  if (!cierre || !Array.isArray(cierre.detalle)) return null;
+  const sobreAhorro = sobres.find((s) => s.es_ahorro);
+  const deltaSaldo = {};
+  const mover = (id, m) => { if (m) deltaSaldo[id] = (deltaSaldo[id] || 0) + m; };
+  const cerrar = (d, gastado) => {
+    const neto = Number(d.saldo_inicio || 0) + Number(d.aportacion) - gastado;
+    if (neto < 0) return sobreAhorro ? { fin: 0, sobrante: 0, rescate: -neto } : { fin: neto, sobrante: 0, rescate: 0 };
+    return d.tipo_cierre === "ahorro" ? { fin: 0, sobrante: neto, rescate: 0 } : { fin: neto, sobrante: 0, rescate: 0 };
+  };
+
+  let detalle = cierre.detalle;
+  let toco = false;
+  for (const { gasto, signo } of cambios) {
+    if (!gasto?.sobre_id || weekOf(gasto.fecha) !== cierre.semana) continue;
+    const delta = signo * Number(gasto.monto);
+    if (gasto.sobre_id === sobreAhorro?.id) { mover(sobreAhorro.id, -delta); toco = true; continue; }
+    detalle = detalle.map((d) => {
+      if (d.sobre_id !== gasto.sobre_id) return d;
+      const antes = cerrar(d, Number(d.gastado));
+      const despues = cerrar(d, Number(d.gastado) + delta);
+      mover(d.sobre_id, despues.fin - antes.fin);
+      if (sobreAhorro) mover(sobreAhorro.id, (despues.sobrante - despues.rescate) - (antes.sobrante - antes.rescate));
+      toco = true;
+      return { ...d, gastado: Number(d.gastado) + delta, sobrante: despues.sobrante, rescate: despues.rescate };
+    });
+  }
+  if (!toco) return null;
+  const total = sobreAhorro ? detalle.reduce((a, d) => a + Number(d.sobrante) - Number(d.rescate), 0) : 0;
+  const saldos = sobres
+    .filter((s) => deltaSaldo[s.id])
+    .map((s) => ({ sobre_id: s.id, saldo_acumulado: Number(s.saldo_acumulado) + deltaSaldo[s.id] }));
+  return { cierre: { ...cierre, detalle, total_a_ahorro: total }, saldos };
 }

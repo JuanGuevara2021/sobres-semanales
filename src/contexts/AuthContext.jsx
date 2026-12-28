@@ -10,6 +10,8 @@ export function AuthProvider({ children }) {
   // true cuando el usuario llego desde el enlace de "recuperar contraseña":
   // la app debe mostrar la pantalla de nueva contraseña antes que nada
   const [recuperandoPass, setRecuperandoPass] = useState(false)
+  // sin red no se sabe si el usuario tiene perfil: no confundirlo con uno nuevo
+  const [errorPerfil, setErrorPerfil] = useState(false)
   // ref espejo de perfil: permite saber dentro del callback de auth
   // si el perfil aun no se resuelve, sin problemas de closure
   const perfilRef = useRef(null)
@@ -40,12 +42,16 @@ export function AuthProvider({ children }) {
   }, [])
 
   async function cargarPerfil(user) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('perfiles')
       .select('*')
       .eq('user_id', user.id)
       .single()
-    setPerfil(data)
+    // PGRST116 = no hay fila: ese si es un usuario nuevo. Cualquier otro error
+    // conserva el perfil que ya se tenia, en vez de mandarlo al registro.
+    const fallo = !!error && error.code !== 'PGRST116'
+    if (!fallo) setPerfil(data)
+    setErrorPerfil(fallo && !perfilRef.current)
     setCargando(false)
   }
 
@@ -91,7 +97,7 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider value={{
-      session, perfil, cargando, recuperandoPass,
+      session, perfil, cargando, recuperandoPass, errorPerfil,
       login, registro, logout, setupPerfil, recuperar, cambiarPassword
     }}>
       {children}

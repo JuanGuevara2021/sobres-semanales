@@ -59,6 +59,7 @@ Categorias default: casa, renta, diversion, salud, escuela, tarjetas. Se almacen
 8. **Medios de pago**: Efectivo, Debito, Credito, Transferencia.
 9. **Moneda**: configurable por cuenta (MXN, COP, ARS, PEN, CLP, USD). Formato via `Intl.NumberFormat`.
 10. Cambios de presupuesto aplican de la semana en curso en adelante; nunca al pasado.
+11. **Pagar deudas no es gasto (2026-12-28)**: los pagos de tarjetas y prestamos se muestran aparte y no suman en los totales. Reglas de la auditoria en `docs/DECISIONES.md`.
 
 ## Quincena (2026-11-13)
 

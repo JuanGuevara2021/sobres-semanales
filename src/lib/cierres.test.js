@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { calcularCierres } from "./cierres";
+import { calcularCierres, ajustarUltimoCierre } from "./cierres";
 import { createWeekHelpers } from "./config";
 
 /* Semana sabado-viernes (diaInicio 6, el default de la app).
@@ -124,6 +124,46 @@ describe("sobre tipo acumula", () => {
     // 200 + 500 - 600 = 100 → no hay rescate, conserva 100
     expect(r.nuevos[0].detalle[0].rescate).toBe(0);
     expect(r.saldosActualizados).toEqual([{ sobre_id: "s1", saldo_acumulado: 100 }]);
+  });
+});
+
+describe("cambio del dia de inicio de semana", () => {
+  it("no vuelve a cerrar semanas que ya se cerraron con otro dia", () => {
+    const lunes = createWeekHelpers(1);
+    const r = calcularCierres({
+      sobres: [sobre()], gastos: [gasto("2026-06-15", 100), gasto("2026-06-22", 100)],
+      cierresExistentes: [{ semana: "2026-06-13" }, { semana: "2026-06-20" }],
+      weekStartOf: lunes.weekStartOf, weekOf: lunes.weekOf, hoy: HOY,
+    });
+    expect(r.nuevos).toHaveLength(0);
+  });
+});
+
+describe("ajustarUltimoCierre", () => {
+  const s = sobre({ tipo_cierre: "acumula", saldo_acumulado: 200 }); // cerro con 500 - 300
+  const cierre = { semana: "2026-06-20", detalle: [{ sobre_id: "s1", aportacion: 500, gastado: 300, saldo_inicio: 0, sobrante: 0, rescate: 0, tipo_cierre: "acumula" }], total_a_ahorro: 0 };
+  const ajusta = (cambios, over = {}) => ajustarUltimoCierre({ cierres: [{ semana: "2026-06-13", detalle: [] }, cierre], sobres: [s], cambios, weekOf, ...over });
+
+  it("un gasto anotado tarde descuenta del saldo, aunque lo deje en rojo", () => {
+    const r = ajusta([{ gasto: gasto("2026-06-26", 350), signo: 1 }]);
+    expect(r.saldos).toEqual([{ sobre_id: "s1", saldo_acumulado: -150 }]);
+    expect(r.cierre.detalle[0].gastado).toBe(650);
+  });
+
+  it("borrar lo devuelve y editar aplica solo la diferencia", () => {
+    expect(ajusta([{ gasto: gasto("2026-06-26", 100), signo: -1 }]).saldos[0].saldo_acumulado).toBe(300);
+    expect(ajusta([{ gasto: gasto("2026-06-26", 100), signo: -1 }, { gasto: gasto("2026-06-26", 150), signo: 1 }]).saldos[0].saldo_acumulado).toBe(150);
+  });
+
+  it("con sobre Ahorro, el exceso lo paga el Ahorro", () => {
+    const r = ajusta([{ gasto: gasto("2026-06-26", 350), signo: 1 }], { sobres: [s, { ...AHORRO, saldo_acumulado: 1000 }] });
+    expect(r.saldos).toEqual([{ sobre_id: "s1", saldo_acumulado: 0 }, { sobre_id: "ah0", saldo_acumulado: 850 }]);
+  });
+
+  it("no toca nada si el gasto es de otra semana o va fuera de sobres", () => {
+    expect(ajusta([{ gasto: gasto("2026-06-29", 100), signo: 1 }])).toBeNull();
+    expect(ajusta([{ gasto: gasto("2026-06-15", 100), signo: 1 }])).toBeNull();
+    expect(ajusta([{ gasto: gasto("2026-06-26", 100, null), signo: 1 }])).toBeNull();
   });
 });
 

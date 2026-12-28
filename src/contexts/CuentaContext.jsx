@@ -7,14 +7,16 @@ export const CuentaContext = createContext(null);
 export function CuentaProvider({ cuentaId, children }) {
   const [moneda, setMoneda] = useState("MXN");
   const [diaInicio, setDiaInicio] = useState(6);
-  const [categorias, setCategorias] = useState([]);
+  const [categoriasTodas, setCategorias] = useState([]);
+  // las quitadas se conservan para poder nombrar y sumar los gastos viejos
+  const categorias = useMemo(() => categoriasTodas.filter((c) => c.activo !== false), [categoriasTodas]);
   const [loaded, setLoaded] = useState(false);
 
   const cargarConfig = useCallback(async () => {
     if (!cuentaId) return;
     const [cuentaRes, catsRes] = await Promise.all([
       supabase.from("cuentas").select("moneda, dia_inicio_semana").eq("id", cuentaId).single(),
-      supabase.from("categorias").select("*").eq("cuenta_id", cuentaId).eq("activo", true).order("orden"),
+      supabase.from("categorias").select("*").eq("cuenta_id", cuentaId).order("orden"),
     ]);
     if (cuentaRes.data) {
       setMoneda(cuentaRes.data.moneda || "MXN");
@@ -35,15 +37,15 @@ export function CuentaProvider({ cuentaId, children }) {
 
   const catLabel = useMemo(() => {
     const m = {};
-    categorias.forEach((c) => { m[c.nombre] = c.label; });
+    categoriasTodas.forEach((c) => { m[c.nombre] = c.label; });
     return m;
-  }, [categorias]);
+  }, [categoriasTodas]);
 
   const catColor = useMemo(() => {
     const m = {};
-    categorias.forEach((c) => { m[c.nombre] = c.color; });
+    categoriasTodas.forEach((c) => { m[c.nombre] = c.color; });
     return m;
-  }, [categorias]);
+  }, [categoriasTodas]);
 
   const updateMoneda = useCallback(async (val) => {
     setMoneda(val);
@@ -58,33 +60,34 @@ export function CuentaProvider({ cuentaId, children }) {
   const addCategoria = useCallback(async (cat) => {
     const { data, error } = await supabase
       .from("categorias")
-      .insert({ cuenta_id: cuentaId, ...cat })
+      .upsert({ cuenta_id: cuentaId, ...cat, activo: true }, { onConflict: "cuenta_id,nombre" }) // reactiva una quitada
       .select()
       .single();
-    if (!error && data) setCategorias((prev) => [...prev, data]);
+    if (!error && data) setCategorias((prev) => [...prev.filter((c) => c.nombre !== data.nombre), data]);
     return { data, error };
   }, [cuentaId]);
 
   const removeCategoria = useCallback(async (nombre) => {
-    await supabase
+    const { error } = await supabase
       .from("categorias")
       .update({ activo: false })
       .eq("cuenta_id", cuentaId)
       .eq("nombre", nombre);
-    setCategorias((prev) => prev.filter((c) => c.nombre !== nombre));
+    if (!error) setCategorias((prev) => prev.map((c) => (c.nombre === nombre ? { ...c, activo: false } : c)));
+    return { error };
   }, [cuentaId]);
 
   const reloadCategorias = useCallback(async () => {
-    const { data } = await supabase.from("categorias").select("*").eq("cuenta_id", cuentaId).eq("activo", true).order("orden");
+    const { data } = await supabase.from("categorias").select("*").eq("cuenta_id", cuentaId).order("orden");
     if (data) setCategorias(data);
   }, [cuentaId]);
 
   const value = useMemo(() => ({
-    moneda, diaInicio, categorias, catLabel, catColor, loaded,
+    moneda, diaInicio, categorias, categoriasTodas, catLabel, catColor, loaded,
     money, ...week,
     updateMoneda, updateDiaInicio,
     addCategoria, removeCategoria, reloadCategorias,
-  }), [moneda, diaInicio, categorias, catLabel, catColor, loaded, money, week, updateMoneda, updateDiaInicio, addCategoria, removeCategoria, reloadCategorias]);
+  }), [moneda, diaInicio, categorias, categoriasTodas, catLabel, catColor, loaded, money, week, updateMoneda, updateDiaInicio, addCategoria, removeCategoria, reloadCategorias]);
 
   return <CuentaContext.Provider value={value}>{children}</CuentaContext.Provider>;
 }

@@ -2,9 +2,9 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { CuentaProvider, useCuenta } from "./contexts/CuentaContext";
 import { supabase } from "./lib/supabase";
-import { toStr, fromStr, addDays, MESES, DIAS, DIAS_INICIO_OPTIONS, COLORES_CATEGORIA } from "./lib/config";
-import { calcularCierres } from "./lib/cierres";
-import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, saldoEstado, calcMSI, evolucionMSI } from "./lib/pagos";
+import { toStr, fromStr, addDays, fechaDia, MESES, DIAS, DIAS_INICIO_OPTIONS, COLORES_CATEGORIA } from "./lib/config";
+import { calcularCierres, ajustarUltimoCierre } from "./lib/cierres";
+import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, pagoTarjeta, calcMSI, evolucionMSI } from "./lib/pagos";
 import { logEvento } from "./lib/eventos";
 import { calcularQuincena, historialQuincenas, sueldosQuincena, consumoPorCategoria, deudaPrestamos } from "./lib/quincena";
 import { leerQuincenaLocal, cargarQuincenaCfg, guardarQuincenaCfg, invitacionOculta, ocultarInvitacion } from "./lib/quincenaConfig";
@@ -37,6 +37,9 @@ import {
 const MEDIOS = ["efectivo", "debito", "credito", "transferencia"];
 const MEDIOS_LABEL = { efectivo: "Efectivo", debito: "Debito", credito: "Credito", transferencia: "Transferencia" };
 const EMOJIS = ["🛒", "🍽️", "🏠", "🎮", "💊", "📚", "🚇", "👕", "🐶", "🎁", "☕", "⚽", "📱", "📞", "🎉", "🐷"];
+/* Pagar una tarjeta o un prestamo no es gasto nuevo: la compra ya se conto al
+   hacerla. Una disposicion de efectivo (categoria tarjetas, a credito) si lo es. */
+const esPagoDeuda = (g) => g.categoria === "tarjetas" && g.medio_pago !== "credito";
 const FREQ_LABEL = { semanal: "Semanal", quincenal: "Quincenal", mensual: "Mensual" };
 
 const TEMAS = {
@@ -93,6 +96,19 @@ const TEMAS = {
 /* ---------- helpers de fecha importados de config.js ---------- */
 
 /* ---------- helpers de pagos, tarjetas y MSI importados de lib/pagos.js ---------- */
+
+/* La API entrega maximo 1000 filas por consulta: pedir por paginas para que los
+   gastos viejos no desaparezcan sin aviso al pasar de ahi. */
+async function traerGastos(cuentaId) {
+  const PAG = 1000;
+  const data = [];
+  for (let i = 0; ; i += PAG) {
+    const r = await supabase.from("gastos").select("*").eq("cuenta_id", cuentaId).order("fecha", { ascending: false }).order("id").range(i, i + PAG - 1);
+    if (r.error) return r;
+    data.push(...r.data);
+    if (r.data.length < PAG) return { data, error: null };
+  }
+}
 
 /* ---------- cierre automatico v2.2 (calculo puro en lib/cierres.js) ---------- */
 async function autoClose(sobres, gastos, cierresExistentes, cuentaId, weekStartOf, weekOf) {
@@ -214,6 +230,8 @@ function GastoForm({ sobres, tarjetas, viewedWS, isCurrent, onAdd, onEdit, onClo
   if (isEdit && prefill?.fecha && !dias.includes(prefill.fecha)) dias.push(prefill.fecha);
 
   const tarjetasActivas = (tarjetas || []).filter((t) => t.activo);
+  // un pago de tarjeta tambien la lleva, aunque salga de debito
+  const llevaTarjeta = medio === "credito" || categoria === "tarjetas";
 
   // distingue "abrio y abandono" de "abrio y guardo" en el embudo de activacion
   const cerrarSinGuardar = () => { if (!isEdit) logEvento("form_gasto_cerrado_sin_guardar"); onClose(); };
@@ -228,7 +246,7 @@ function GastoForm({ sobres, tarjetas, viewedWS, isCurrent, onAdd, onEdit, onClo
     if (medio === "credito" && !tarjetaId && tarjetasActivas.length > 0) return setError("Elige la tarjeta.");
     setGuardando(true); setError("");
     try {
-      const data = { fecha, monto: m, sobre_id: fueraDeSobres ? null : sobreId, medio_pago: medio, tarjeta_id: medio === "credito" && tarjetaId ? tarjetaId : null, categoria, nota: nota.trim() };
+      const data = { fecha, monto: m, sobre_id: fueraDeSobres ? null : sobreId, medio_pago: medio, tarjeta_id: llevaTarjeta && tarjetaId ? tarjetaId : null, categoria, nota: nota.trim() };
       if (isEdit) await onEdit(editingId, data);
       else await onAdd(data);
       onClose();
@@ -281,19 +299,19 @@ function GastoForm({ sobres, tarjetas, viewedWS, isCurrent, onAdd, onEdit, onClo
         <label className="block text-xs font-semibold mb-1" style={{ color: "var(--ink-soft)" }}>Medio de pago</label>
         <div className="flex flex-wrap gap-1.5 mb-3">
           {MEDIOS.map((m) => (
-            <button key={m} onClick={() => { setMedio(m); if (m !== "credito") setTarjetaId(""); }} className="chip"
+            <button key={m} onClick={() => setMedio(m)} className="chip"
               style={medio === m ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)" } : {}}>
               {MEDIOS_LABEL[m]}
             </button>
           ))}
         </div>
 
-        {medio === "credito" && tarjetasActivas.length > 0 && (
+        {llevaTarjeta && tarjetasActivas.length > 0 && (
           <>
-            <label className="block text-xs font-semibold mb-1" style={{ color: "var(--ink-soft)" }}>Tarjeta</label>
+            <label className="block text-xs font-semibold mb-1" style={{ color: "var(--ink-soft)" }}>{medio === "credito" ? "Tarjeta" : "Que tarjeta estas pagando?"}</label>
             <div className="flex flex-wrap gap-1.5 mb-3">
               {tarjetasActivas.map((t) => (
-                <button key={t.id} onClick={() => setTarjetaId(t.id)} className="chip"
+                <button key={t.id} onClick={() => setTarjetaId(tarjetaId === t.id && medio !== "credito" ? "" : t.id)} className="chip"
                   style={tarjetaId === t.id ? { background: "var(--red)", color: "#fff", borderColor: "var(--red)" } : {}}>
                   💳 {t.nombre}
                 </button>
@@ -376,8 +394,8 @@ function ConfigSaldosModal({ sobres, onSave, onClose }) {
 }
 
 /* ---------- Tab Semana (F2 completo) ---------- */
-function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemanal, offset, setOffset, onAdd, onDelete, onEditGasto, onPagar, onPosponer, onPagarTarjeta, quincenaSlot }) {
-  const { money, weekStartOf, weekOf, weekLabel, fmtDia, categorias, catLabel, catColor } = useCuenta();
+function TabSemana({ sobres, sobresTodos, gastos, cierres, pagos, tarjetas, msi, offset, setOffset, onAdd, onDelete, onEditGasto, onPagar, onPosponer, onPagarTarjeta, quincenaSlot }) {
+  const { money, weekStartOf, weekOf, weekLabel, fmtDia, categoriasTodas, catLabel, catColor } = useCuenta();
   const [showForm, setShowForm] = useState(false);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [editingGasto, setEditingGasto] = useState(null);
@@ -417,7 +435,8 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
 
   const gastadoPor = (id) => gastosSemana.filter((g) => g.sobre_id === id).reduce((a, g) => a + Number(g.monto), 0);
   const gastadoTotal = gastosSemana.filter((g) => g.sobre_id).reduce((a, g) => a + Number(g.monto), 0);
-  const gastadoFuera = gastosSemana.filter((g) => !g.sobre_id).reduce((a, g) => a + Number(g.monto), 0);
+  const pagadoTarjetas = gastosSemana.filter(esPagoDeuda).reduce((a, g) => a + Number(g.monto), 0);
+  const gastadoFuera = gastosSemana.filter((g) => !g.sobre_id && !esPagoDeuda(g)).reduce((a, g) => a + Number(g.monto), 0);
   /* El presupuesto de la semana es la suma de los sobres activos, no el campo
      guardado en cuentas: ese se queda viejo en cuanto cambias un sobre. */
   const presupSobres = gastables.reduce((a, s) => a + Number(s.aportacion_semanal || 0), 0);
@@ -427,15 +446,15 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
      asi que siempre sumaban 100% y la barra se veia llena con cualquier gasto. */
   const topeBarra = Math.max(presupSobres, gastadoTotal) || 1;
   const sobrepasado = gastadoTotal > presupSobres;
-  const porCatSemana = categorias
+  const porCatSemana = categoriasTodas
     .map((c) => ({ ...c, monto: gastosSemana.filter((g) => g.sobre_id && g.categoria === c.nombre).reduce((a, g) => a + Number(g.monto), 0) }))
     .filter((c) => c.monto > 0);
 
   const porDia = gastosFiltrados.reduce((acc, g) => { (acc[g.fecha] = acc[g.fecha] || []).push(g); return acc; }, {});
-  const sobreDe = (id) => sobres.find((s) => s.id === id);
+  const sobreDe = (id) => sobresTodos.find((s) => s.id === id);
   const tarjetaDe = (id) => (tarjetas || []).find((t) => t.id === id);
   const pagosProximos = isCurrent ? getPagosProximos(pagos, gastos, weekStartOf, weekOf) : [];
-  const tarjetasProximas = isCurrent ? getTarjetaRecordatorios(tarjetas || [], pagos, gastos) : [];
+  const tarjetasProximas = isCurrent ? getTarjetaRecordatorios(tarjetas || [], gastos) : [];
 
   return (
     <div>
@@ -489,7 +508,7 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
         {/* Indicador general: todo lo que gastaste, con o sin sobre.
            El de arriba mide tu disciplina con los sobres; este atrapa lo que
            se escapa por fuera, que es donde aparece lo que ya no tiene sobre. */}
-        {(gastadoTotal > 0 || gastadoFuera > 0) && (
+        {(gastadoTotal > 0 || gastadoFuera > 0 || pagadoTarjetas > 0) && (
           <div className="flex items-baseline justify-between gap-2 mt-3 pt-2.5" style={{ borderTop: "1px solid rgba(255,255,255,.18)" }}>
             <div>
               <div className="text-[11px]" style={{ color: "rgba(255,255,255,.65)" }}>Todo lo de la semana</div>
@@ -498,6 +517,11 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
                   ? `${money(gastadoFuera)} salió fuera de tus sobres`
                   : "Todo cayó dentro de un sobre"}
               </div>
+              {pagadoTarjetas > 0 && (
+                <div className="text-[10px] mt-0.5" style={{ color: "rgba(255,255,255,.65)" }}>
+                  Aparte, {money(pagadoTarjetas)} en pagos de deudas
+                </div>
+              )}
             </div>
             <div className="num text-xl font-bold shrink-0" style={{ color: "#fff" }}>
               {money(gastadoTotal + gastadoFuera)}
@@ -510,19 +534,17 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
 
       {/* Recordatorios de tarjetas */}
       {tarjetasProximas.map((t) => {
-        const est = calcEstimadoTarjeta(t, gastos, msi, pagos);
-        const hoyMes = toStr(new Date()).slice(0, 7);
-        const falta = t.estado_vence?.slice(0, 7) === hoyMes ? saldoEstado(t, gastos)?.falta || 0 : 0;
+        const { monto } = pagoTarjeta(t, t._vence, { gastos, msi, pagos });
         return (
           <div key={t.id} className="rounded-xl px-3 py-2.5 mb-2 flex items-center gap-2" style={{ background: "color-mix(in srgb, var(--amber) 14%, var(--card))", border: "1px solid color-mix(in srgb, var(--amber) 45%, var(--card))" }}>
             <span className="text-lg">💳</span>
             <div className="flex-1 min-w-0">
               <div className="text-sm font-semibold" style={{ color: "var(--ink)" }}>Pago {t.nombre}</div>
               <div className="text-xs" style={{ color: "var(--ink-soft)" }}>
-                Dia {t.dia_pago}{falta > 0 ? ` · Faltan ${money(falta)}` : est && est.total > 0 ? ` · MSI: ${money(est.total)}` : ""}
+                Vence el {fmtDia(toStr(t._vence))}{monto > 0 ? ` · ${money(monto)}` : ""}
               </div>
             </div>
-            <button onClick={() => onPagarTarjeta(t, falta > 0 ? { total: falta } : est)} className="text-xs font-bold px-2.5 py-1.5 rounded-lg" style={{ background: "var(--green)", color: "#fff" }}>Ya pague</button>
+            <button onClick={() => onPagarTarjeta(t, monto)} className="text-xs font-bold px-2.5 py-1.5 rounded-lg" style={{ background: "var(--green)", color: "#fff" }}>Ya pague</button>
           </div>
         );
       })}
@@ -658,7 +680,7 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
 }
 
 /* ---------- Tab Sobres ---------- */
-function TabSobres({ sobres, gastos, cierres, presupSemanal, onSaveSobre, onDeleteSobre, onSavePresup, onConfigSaldos }) {
+function TabSobres({ sobres, gastos, cierres, onSaveSobre, onDeleteSobre, onConfigSaldos }) {
   const { money, weekOf, weekLabel, fmtDia, categorias, catLabel, catColor } = useCuenta();
   const [editing, setEditing] = useState(null);
   const [nombre, setNombre] = useState("");
@@ -669,8 +691,6 @@ function TabSobres({ sobres, gastos, cierres, presupSemanal, onSaveSobre, onDele
   const [saldoInicial, setSaldoInicial] = useState("0");
   const [pendingDelete, setPendingDelete] = useState(null);
   const [msg, setMsg] = useState("");
-  const [editPresup, setEditPresup] = useState(false);
-  const [tempPresup, setTempPresup] = useState(String(presupSemanal));
   const [showConfig, setShowConfig] = useState(false);
 
   const gastables = sobres.filter((s) => !s.es_ahorro);
@@ -693,13 +713,10 @@ function TabSobres({ sobres, gastos, cierres, presupSemanal, onSaveSobre, onDele
   };
 
   const tryDelete = async (id) => {
-    const tieneGastos = gastos.some((g) => g.sobre_id === id);
-    if (tieneGastos) { setMsg("Ese sobre tiene gastos registrados; no se puede eliminar."); setPendingDelete(null); return; }
+    // solo se archiva: sus gastos conservan el nombre del sobre
     if (pendingDelete !== id) { setPendingDelete(id); return; }
     try { await onDeleteSobre(id); setPendingDelete(null); } catch (err) { setMsg(err.message || "Error al eliminar."); }
   };
-
-  const guardarPresup = async () => { const v = parseFloat(tempPresup); if (isNaN(v) || v <= 0) return; await onSavePresup(v); setEditPresup(false); };
 
   const formRow = (
     <div className="rounded-xl p-3 mb-2" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
@@ -741,26 +758,9 @@ function TabSobres({ sobres, gastos, cierres, presupSemanal, onSaveSobre, onDele
   return (
     <div>
       <div className="rounded-xl px-3 py-3 mb-3" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="text-xs font-semibold" style={{ color: "var(--ink-soft)" }}>Presupuesto semanal</div>
-            {editPresup ? (
-              <div className="flex items-center gap-2 mt-1">
-                <span className="text-sm" style={{ color: "var(--ink)" }}>$</span>
-                <input type="number" inputMode="decimal" value={tempPresup} onChange={(e) => setTempPresup(e.target.value)} autoFocus
-                  className="num text-lg font-bold w-28 rounded-lg px-2 py-1 outline-none" style={{ border: "1px solid var(--line)", color: "var(--ink)", background: "var(--paper)" }} />
-                <button onClick={guardarPresup} className="text-xs font-bold px-2 py-1 rounded-lg" style={{ background: "var(--green)", color: "#fff" }}>OK</button>
-                <button onClick={() => setEditPresup(false)} className="text-xs px-2 py-1" style={{ color: "var(--ink-soft)" }}>✕</button>
-              </div>
-            ) : (
-              <div className="num text-xl font-bold" style={{ color: "var(--ink)" }}>{money(presupSemanal)}</div>
-            )}
-          </div>
-          {!editPresup && (
-            <button onClick={() => { setTempPresup(String(presupSemanal)); setEditPresup(true); }} className="text-xs font-semibold px-2 py-1" style={{ color: "var(--ink-soft)" }}>Editar</button>
-          )}
-        </div>
-        <div className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>Suma de sobres: <span className="num font-semibold">{money(sumaSobres)}</span></div>
+        <div className="text-xs font-semibold" style={{ color: "var(--ink-soft)" }}>Presupuesto semanal</div>
+        <div className="num text-xl font-bold" style={{ color: "var(--ink)" }}>{money(sumaSobres)}</div>
+        <div className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>Es la suma de tus sobres.</div>
       </div>
 
       <button onClick={() => setShowConfig(true)} className="w-full rounded-xl py-2 text-sm font-semibold mb-3"
@@ -792,13 +792,16 @@ function TabSobres({ sobres, gastos, cierres, presupSemanal, onSaveSobre, onDele
         <button onClick={startNew} className="w-full rounded-xl py-2.5 text-sm font-bold mt-1" style={{ background: "color-mix(in srgb, var(--green) 10%, transparent)", color: "var(--green)", borderRadius: "20px" }}>+ Agregar sobre</button>
       )}
       <p className="text-xs mt-4 mb-6 leading-relaxed" style={{ color: "var(--ink-soft)" }}>
-        🐷 El sobre Ahorro recibe lo que sobra de los sobres tipo "ahorro" y rescata a cualquier sobre que cierre en negativo. Puede quedar en rojo: significa que te debes a ti mismo. Los tipo "acumula" conservan su saldo positivo. Si no tienes sobre Ahorro, lo que te pases se queda en rojo en su propio sobre hasta que se cubra.
+        {sobres.some((s) => s.es_ahorro)
+          ? <>🐷 El sobre Ahorro recibe lo que sobra de los sobres tipo "ahorro" y rescata a cualquier sobre que cierre en negativo. Puede quedar en rojo: significa que te debes a ti mismo. Los tipo "acumula" conservan su saldo positivo.</>
+          : <>Los sobres tipo "acumula" conservan lo que sobra; los tipo "ahorro" empiezan de cero cada semana. Si te pasas, el sobre se queda en rojo hasta que se cubra.</>}
       </p>
 
       {/* Seccion Ahorro */}
       {(() => {
         const sobreAhorro = sobres.find((s) => s.es_ahorro);
-        const saldoAhorro = sobreAhorro ? Number(sobreAhorro.saldo_acumulado) : 0;
+        if (!sobreAhorro) return null;
+        const saldoAhorro = Number(sobreAhorro.saldo_acumulado);
         const retiros = sobreAhorro ? gastos.filter((g) => g.sobre_id === sobreAhorro.id).sort((a, b) => a.fecha < b.fecha ? 1 : -1) : [];
         const cierresOrden = [...(cierres || [])].sort((a, b) => (a.semana < b.semana ? 1 : -1));
         return (
@@ -827,7 +830,7 @@ function TabSobres({ sobres, gastos, cierres, presupSemanal, onSaveSobre, onDele
             )}
             {cierresOrden.length === 0 && retiros.length === 0 && (
               <div className="text-sm text-center py-4 mb-3" style={{ color: "var(--ink-soft)" }}>
-                Cuando termine el viernes, lo que sobre caera al ahorro.
+                Cuando termine la semana, lo que sobre caera al ahorro.
               </div>
             )}
             {cierresOrden.map((c) => {
@@ -851,8 +854,8 @@ function TabSobres({ sobres, gastos, cierres, presupSemanal, onSaveSobre, onDele
 }
 
 /* ---------- Tab Libreta ---------- */
-function TabLibreta({ sobres, gastos, tarjetas, onEditGasto, onDelete }) {
-  const { money, weekStartOf, weekOf, weekLabel, fmtDia, categorias, catLabel, catColor } = useCuenta();
+function TabLibreta({ sobres, sobresTodos, gastos, tarjetas, onEditGasto, onDelete }) {
+  const { money, weekStartOf, weekOf, weekLabel, fmtDia, categoriasTodas: categorias, catLabel, catColor } = useCuenta();
   const [offsetLib, setOffsetLib] = useState(0);
   const [filtro, setFiltro] = useState("todos");
   const [pendingDelete, setPendingDelete] = useState(null);
@@ -873,9 +876,11 @@ function TabLibreta({ sobres, gastos, tarjetas, onEditGasto, onDelete }) {
   });
 
   const porDia = gastosFiltrados.reduce((acc, g) => { (acc[g.fecha] = acc[g.fecha] || []).push(g); return acc; }, {});
-  const sobreDe = (id) => sobres.find((s) => s.id === id);
+  const sobreDe = (id) => sobresTodos.find((s) => s.id === id);
   const tarjetaDe = (id) => (tarjetas || []).find((t) => t.id === id);
-  const totalSemana = gastosSemana.reduce((a, g) => a + Number(g.monto), 0);
+  const sinDeuda = gastosSemana.filter((g) => !esPagoDeuda(g));
+  const totalSemana = sinDeuda.reduce((a, g) => a + Number(g.monto), 0);
+  const totalDeuda = gastosSemana.reduce((a, g) => a + Number(g.monto), 0) - totalSemana;
 
   return (
     <div>
@@ -891,21 +896,21 @@ function TabLibreta({ sobres, gastos, tarjetas, onEditGasto, onDelete }) {
       <div className="rounded-xl p-3 mb-3 text-center" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
         <div className="text-xs" style={{ color: "var(--ink-soft)" }}>Total de la semana</div>
         <div className="num text-2xl font-bold" style={{ color: "var(--ink)" }}>{money(totalSemana)}</div>
-        <div className="text-xs" style={{ color: "var(--ink-soft)" }}>{gastosSemana.length} gasto{gastosSemana.length === 1 ? "" : "s"}</div>
+        <div className="text-xs" style={{ color: "var(--ink-soft)" }}>{sinDeuda.length} gasto{sinDeuda.length === 1 ? "" : "s"}{totalDeuda > 0 ? ` · aparte, ${money(totalDeuda)} en pagos de deudas` : ""}</div>
       </div>
 
       {totalSemana > 0 && (
         <div className="rounded-xl p-3 mb-3" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
           <div className="flex gap-0.5 h-2 rounded-full overflow-hidden mb-1.5">
             {categorias.map((c) => {
-              const m = gastosSemana.filter((g) => g.categoria === c.nombre).reduce((a, g) => a + Number(g.monto), 0);
+              const m = sinDeuda.filter((g) => g.categoria === c.nombre).reduce((a, g) => a + Number(g.monto), 0);
               if (!m) return null;
               return <div key={c.nombre} style={{ width: `${(m / totalSemana) * 100}%`, background: c.color }} />;
             })}
           </div>
           <div className="flex flex-wrap gap-x-3 gap-y-0.5">
             {categorias.map((c) => {
-              const m = gastosSemana.filter((g) => g.categoria === c.nombre).reduce((a, g) => a + Number(g.monto), 0);
+              const m = sinDeuda.filter((g) => g.categoria === c.nombre).reduce((a, g) => a + Number(g.monto), 0);
               if (!m) return null;
               return (
                 <span key={c.nombre} className="text-[10px]" style={{ color: "var(--ink-soft)" }}>
@@ -980,76 +985,6 @@ function TabLibreta({ sobres, gastos, tarjetas, onEditGasto, onDelete }) {
   );
 }
 
-/* ---------- Tab Ahorro ---------- */
-function TabAhorro({ sobres, cierres, gastos }) {
-  const { money, weekLabel, fmtDia } = useCuenta();
-  const [open, setOpen] = useState(null);
-  const cierresOrden = [...cierres].sort((a, b) => (a.semana < b.semana ? 1 : -1));
-  const sobreAhorro = sobres.find((s) => s.es_ahorro);
-  const saldoAhorro = sobreAhorro ? Number(sobreAhorro.saldo_acumulado) : 0;
-  const retiros = sobreAhorro ? gastos.filter((g) => g.sobre_id === sobreAhorro.id).sort((a, b) => a.fecha < b.fecha ? 1 : -1) : [];
-
-  return (
-    <div>
-      <div className="rounded-2xl p-5 mb-4 text-center" style={{ background: saldoAhorro < 0 ? "var(--red)" : "var(--green)" }}>
-        <div className="text-xs font-semibold" style={{ color: "rgba(255,255,255,.75)" }}>🐷 {saldoAhorro < 0 ? "Te debes a ti mismo" : "Ahorro acumulado"}</div>
-        <div className="num text-4xl font-bold text-white mt-1">{money(saldoAhorro)}</div>
-        <div className="text-xs mt-1" style={{ color: "rgba(255,255,255,.75)" }}>
-          {cierresOrden.length} semana{cierresOrden.length === 1 ? "" : "s"} cerrada{cierresOrden.length === 1 ? "" : "s"}
-          {sobreAhorro ? ` · +${money(Number(sobreAhorro.aportacion_semanal))}/sem` : ""}
-        </div>
-        {saldoAhorro < 0 && (
-          <div className="text-xs mt-2 leading-relaxed" style={{ color: "rgba(255,255,255,.85)" }}>
-            El Ahorro rescató a sobres que cerraron en negativo. Cada sobrante nuevo va pagando esta deuda contigo.
-          </div>
-        )}
-      </div>
-
-      {retiros.length > 0 && (
-        <div className="mb-4">
-          <h3 className="text-xs font-bold uppercase tracking-wide mb-2" style={{ color: "var(--ink-soft)" }}>Gastos desde ahorro</h3>
-          {retiros.map((g) => (
-            <div key={g.id} className="flex items-center justify-between rounded-xl px-3 py-2 mb-1" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
-              <div>
-                <div className="text-sm font-medium" style={{ color: "var(--ink)" }}>{g.nota || "Gasto"}</div>
-                <div className="text-xs" style={{ color: "var(--ink-soft)" }}>{fmtDia(g.fecha)}</div>
-              </div>
-              <div className="num text-sm font-semibold" style={{ color: "var(--red)" }}>-{money(Number(g.monto))}</div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {cierresOrden.length === 0 && retiros.length === 0 && <div className="text-sm text-center py-6 leading-relaxed" style={{ color: "var(--ink-soft)" }}>Aun no hay semanas cerradas.<br />Cuando termine el viernes, lo que sobre caera aqui solito.</div>}
-      {cierresOrden.map((c) => {
-        const detalle = Array.isArray(c.detalle) ? c.detalle : [];
-        return (
-          <div key={c.semana} className="rounded-xl mb-2 overflow-hidden" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
-            <button className="w-full flex items-center justify-between px-3 py-2.5" onClick={() => setOpen(open === c.semana ? null : c.semana)}>
-              <span className="text-sm font-semibold" style={{ color: "var(--ink)" }}>{weekLabel(c.semana)}</span>
-              <span className="num text-sm font-bold" style={{ color: Number(c.total_a_ahorro) < 0 ? "var(--red)" : "var(--green)" }}>{Number(c.total_a_ahorro) >= 0 ? "+" : ""}{money(Number(c.total_a_ahorro))}</span>
-            </button>
-            {open === c.semana && (
-              <div className="px-3 pb-3">
-                {detalle.map((d, i) => (
-                  <div key={d.sobre_id || i} className="flex items-center justify-between text-xs py-1" style={{ color: "var(--ink-soft)" }}>
-                    <span>{d.emoji} {d.nombre} — gasto {money(d.gastado)} de {money(d.aportacion || d.presupuesto)}{d.tipo_cierre === "acumula" ? " (acumula)" : ""}</span>
-                    {d.rescate > 0 ? (
-                      <span className="num font-semibold" style={{ color: "var(--red)" }}>rescate -{money(d.rescate)}</span>
-                    ) : (
-                      <span className="num font-semibold" style={{ color: d.sobrante > 0 ? "var(--green)" : "var(--ink-soft)" }}>+{money(d.sobrante)}</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 /* ---------- Tab Pagos (F3 + F4 + Tarjetas) ---------- */
 function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePago, onPagar, onSaveMSI, onDeleteMSI, onSaveTarjeta, onDeleteTarjeta, onPagarTarjeta }) {
   const { money, categorias, catLabel, catColor } = useCuenta();
@@ -1059,6 +994,13 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
   const [pagoTarjetaId, setPagoTarjetaId] = useState("");
   const [sobreId, setSobreId] = useState(""); const [categoria, setCategoria] = useState(null);
   const [msg, setMsg] = useState(""); const [pendingDel, setPendingDel] = useState(null);
+  // borrar pide dos toques en las tres listas
+  const dosToques = async (id, borrar) => { if (pendingDel !== id) { setPendingDel(id); return; } try { await borrar(id); setPendingDel(null); } catch (err) { setMsg(err.message || "No se pudo borrar."); } };
+  const BotonBorrar = (id, borrar) => (
+    <button className="text-xs px-1.5 py-1 rounded-lg" style={pendingDel === id ? { background: "var(--red)", color: "#fff" } : { color: "var(--ink-soft)" }} onClick={() => dosToques(id, borrar)}>
+      {pendingDel === id ? "¿Borrar?" : "✕"}
+    </button>
+  );
 
   const [editMSI, setEditMSI] = useState(null);
   const [msiConcepto, setMsiConcepto] = useState(""); const [msiMonto, setMsiMonto] = useState(""); const [msiTarjetaId, setMsiTarjetaId] = useState("");
@@ -1076,12 +1018,17 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
   const pagosActivos = pagos.filter((p) => p.activo).sort((a, b) => esTarjeta(a) - esTarjeta(b));
   const tarjetasActivas = (tarjetas || []).filter((t) => t.activo);
   const msiActivos = msi.filter((m) => m.activo);
+  const hoy = new Date();
+  const pagoDe = (t, mes) => { const f = fechaDia(hoy.getFullYear(), mes, t.dia_pago); return { ...pagoTarjeta(t, f, { gastos, msi, pagos }), fecha: f }; };
   const tarjetaPagadaEsteMes = (tarjetaId) => {
     const t = tarjetasActivas.find((x) => x.id === tarjetaId);
-    if (!t) return false;
-    const hoy = new Date();
-    const notaPago = `Pago ${t.nombre}`;
-    return gastos.some((g) => g.nota === notaPago && fromStr(g.fecha).getMonth() === hoy.getMonth() && fromStr(g.fecha).getFullYear() === hoy.getFullYear());
+    return !!t?.dia_pago && pagoDe(t, hoy.getMonth()).pagado;
+  };
+  /* Lo que sigue por pagar: el de este mes, o el del otro si este ya se cubrio */
+  const proximoPago = (t) => {
+    if (!t.dia_pago) return null;
+    const este = pagoDe(t, hoy.getMonth());
+    return este.pagado || (este.monto === 0 && este.fecha < hoy) ? pagoDe(t, hoy.getMonth() + 1) : este;
   };
   const cargaMSI = msiActivos.reduce((a, m) => { const s = calcMSI(m, tarjetaPagadaEsteMes(m.tarjeta_id)); return s.estatus === "activo" ? a + s.mensual : a; }, 0);
   /* Un plan es "ajeno" si su concepto dice que lo paga alguien mas; asi la
@@ -1094,21 +1041,24 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
 
   const msiDeTarjeta = (tarjetaId) => { const pagado = tarjetaPagadaEsteMes(tarjetaId); return msiActivos.filter((m) => m.tarjeta_id === tarjetaId).reduce((a, m) => { const s = calcMSI(m, pagado); return s.estatus === "activo" ? a + s.mensual : a; }, 0); };
   const montoReal = (p) => p.categoria === "tarjetas" && p.tarjeta_id ? msiDeTarjeta(p.tarjeta_id) : Number(p.monto_estimado);
-  const totalMensual = pagosActivos.reduce((a, p) => a + montoReal(p) * (p.frecuencia === "semanal" ? 4 : p.frecuencia === "quincenal" ? 2 : 1), 0);
+  const totalMensual = pagosActivos.reduce((a, p) => a + montoReal(p) * (p.frecuencia === "semanal" ? 52 / 12 : p.frecuencia === "quincenal" ? 2 : 1), 0);
 
   const startEditPago = (p) => { setEditing(p.id); setNombre(p.nombre); setMonto(String(p.monto_estimado)); setDiaPago(p.dia_pago != null ? String(p.dia_pago) : ""); setDiaPago2(p.dia_pago_2 != null ? String(p.dia_pago_2) : ""); setFrecuencia(p.frecuencia || "mensual"); setMedio(p.medio_pago || "debito"); setPagoTarjetaId(p.tarjeta_id || ""); setSobreId(p.destino_sobre_id || ""); setCategoria(p.categoria); setMsg(""); };
   const startNewPago = () => { setEditing("nuevo"); setNombre(""); setMonto(""); setDiaPago(""); setDiaPago2(""); setFrecuencia("mensual"); setMedio("debito"); setPagoTarjetaId(""); setSobreId(""); setCategoria(categorias[0]?.nombre || "casa"); setMsg(""); };
+  const llevaTarjeta = medio === "credito" || categoria === "tarjetas";
   const savePago = async () => {
     if (!nombre.trim()) return setMsg("Ponle nombre."); const m = parseFloat(monto); if (isNaN(m) || m <= 0) return setMsg("Monto invalido.");
-    try { await onSavePago({ id: editing === "nuevo" ? undefined : editing, nombre: nombre.trim(), monto_estimado: m, dia_pago: diaPago !== "" ? parseInt(diaPago) : null, dia_pago_2: frecuencia === "quincenal" && diaPago2 ? parseInt(diaPago2) : null, frecuencia, medio_pago: medio, tarjeta_id: medio === "credito" && pagoTarjetaId ? pagoTarjetaId : null, destino_sobre_id: sobreId || null, categoria, activo: true }); setEditing(null); }
+    const diaOk = (d) => d === "" || (parseInt(d) >= 1 && parseInt(d) <= 31);
+    if (frecuencia !== "semanal" && !(diaOk(diaPago) && diaOk(diaPago2))) return setMsg("Los dias van del 1 al 31.");
+    if (medio === "credito" && tarjetasActivas.length > 0 && !pagoTarjetaId) return setMsg("Elige la tarjeta.");
+    try { await onSavePago({ id: editing === "nuevo" ? undefined : editing, nombre: nombre.trim(), monto_estimado: m, dia_pago: diaPago !== "" ? parseInt(diaPago) : null, dia_pago_2: frecuencia === "quincenal" && diaPago2 ? parseInt(diaPago2) : null, frecuencia, medio_pago: medio, tarjeta_id: llevaTarjeta && pagoTarjetaId ? pagoTarjetaId : null, destino_sobre_id: sobreId || null, categoria, activo: true }); setEditing(null); }
     catch (err) { setMsg(err.message || "Error al guardar."); }
   };
-  const tryDeletePago = async (id) => { if (pendingDel !== id) { setPendingDel(id); return; } try { await onDeletePago(id); setPendingDel(null); } catch (err) { setMsg(err.message); } };
-
   const startEditTarjeta = (t) => { setEditTarjeta(t.id); setTNombre(t.nombre); setTBanco(t.banco || ""); setTUltimos4(t.ultimos4 || ""); setTDiaCorte(t.dia_corte != null ? String(t.dia_corte) : ""); setTDiaPago(t.dia_pago != null ? String(t.dia_pago) : ""); setTMsg(""); };
   const startNewTarjeta = () => { setEditTarjeta("nuevo"); setTNombre(""); setTBanco(""); setTUltimos4(""); setTDiaCorte(""); setTDiaPago(""); setTMsg(""); };
   const saveTarjeta = async () => {
     if (!tNombre.trim()) return setTMsg("Ponle nombre.");
+    if ([tDiaCorte, tDiaPago].some((d) => d !== "" && !(parseInt(d) >= 1 && parseInt(d) <= 31))) return setTMsg("Los dias van del 1 al 31.");
     try {
       await onSaveTarjeta({
         id: editTarjeta === "nuevo" ? undefined : editTarjeta,
@@ -1138,7 +1088,8 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
 
       {tarjetasActivas.map((t) => {
         if (editTarjeta === t.id) return <div key={t.id}>{tarjetaForm()}</div>;
-        const est = calcEstimadoTarjeta(t, gastos, msi, pagos, tarjetaPagadaEsteMes(t.id));
+        const prox = proximoPago(t);
+        const est = calcEstimadoTarjeta(t, gastos, msi, pagos, false, prox?.fecha || hoy);
         return (
           <div key={t.id} className="rounded-xl px-3 py-3 mb-2" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
             <div className="flex items-center justify-between">
@@ -1154,18 +1105,19 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
               </div>
               <div className="flex gap-1">
                 <button className="text-xs px-1.5 py-1" style={{ color: "var(--ink-soft)" }} onClick={() => startEditTarjeta(t)}>✎</button>
-                <button className="text-xs px-1.5 py-1" style={{ color: "var(--ink-soft)" }} onClick={() => onDeleteTarjeta(t.id)}>✕</button>
+                {BotonBorrar(t.id, onDeleteTarjeta)}
               </div>
             </div>
 
-            {est.total > 0 && (
+            {prox && prox.monto > 0 && (
               <div className="mt-2 rounded-lg px-2.5 py-2" style={{ background: "var(--paper)" }}>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold" style={{ color: "var(--ink)" }}>MSI este mes</span>
-                  <span className="num text-sm font-bold" style={{ color: "var(--ink)" }}>{money(est.total)}</span>
+                  <span className="text-xs font-semibold" style={{ color: "var(--ink)" }}>{prox.pagado ? "Pagado" : "Por pagar"} el {prox.fecha.getDate()} {MESES[prox.fecha.getMonth()]}</span>
+                  <span className="num text-sm font-bold" style={{ color: "var(--ink)" }}>{money(Math.round(prox.monto))}</span>
                 </div>
                 <div className="text-[10px] mt-0.5" style={{ color: "var(--ink-soft)" }}>
-                  {est.numMSI} compra{est.numMSI === 1 ? "" : "s"} a meses activa{est.numMSI === 1 ? "" : "s"}
+                  {prox.detalle?.abonado > 0 ? `Ya abonaste ${money(prox.detalle.abonado)}` : prox.detalle?.estadoDeCuenta ? "Segun tu estado de cuenta" : prox.pagado ? "" : "Estimado con lo registrado"}
+                  {est.total > 0 ? ` · ${est.numMSI} compra${est.numMSI === 1 ? "" : "s"} a meses (${money(Math.round(est.total))}/mes)` : ""}
                 </div>
               </div>
             )}
@@ -1180,7 +1132,8 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
 
       {/* === PAGOS RECURRENTES (sin tarjetas) === */}
       <h2 className="text-base font-bold mb-1" style={{ color: "var(--ink)" }}>🔄 Pagos recurrentes</h2>
-      <div className="text-xs mb-3" style={{ color: "var(--ink-soft)" }}>Carga mensual: <span className="num font-semibold">{money(totalMensual)}</span></div>
+      <div className="text-xs mb-3" style={{ color: "var(--ink-soft)" }}>Carga mensual: <span className="num font-semibold">{money(Math.round(totalMensual))}</span></div>
+      {msg && !editing && <div className="text-xs mb-2" style={{ color: "var(--red)" }}>{msg}</div>}
 
       {pagosActivos.map((p) => (
         <div key={p.id} className="rounded-xl px-3 py-2.5 mb-2" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
@@ -1202,11 +1155,12 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
                 {p.destino_sobre_id ? ` → ${sobres.find((s) => s.id === p.destino_sobre_id)?.nombre || ""}` : " → Fuera"}
               </div>
             </div>
-            <button onClick={() => onPagar({ ...p, monto_estimado: montoReal(p) })} className="text-[10px] font-bold px-2 py-1.5 rounded-lg" style={{ background: "var(--green)", color: "#fff" }}>Pague</button>
+            <button onClick={() => {
+              const t = p.categoria === "tarjetas" && tarjetasActivas.find((x) => x.id === p.tarjeta_id);
+              if (t) onPagarTarjeta(t, proximoPago(t)?.monto || 0); else onPagar(p);
+            }} className="text-[10px] font-bold px-2 py-1.5 rounded-lg" style={{ background: "var(--green)", color: "#fff" }}>Pague</button>
             <button className="text-xs px-1.5 py-1" style={{ color: "var(--ink-soft)" }} onClick={() => startEditPago(p)}>✎</button>
-            <button className="text-xs px-1.5 py-1 rounded-lg" style={pendingDel === p.id ? { background: "var(--red)", color: "#fff" } : { color: "var(--ink-soft)" }} onClick={() => tryDeletePago(p.id)}>
-              {pendingDel === p.id ? "?" : "✕"}
-            </button>
+            {BotonBorrar(p.id, onDeletePago)}
           </div>
         </div>
       ))}
@@ -1261,7 +1215,7 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
               </div>
               <div className="flex gap-1">
                 <button className="text-xs px-1.5 py-1" style={{ color: "var(--ink-soft)" }} onClick={() => startEditMSIItem(m)}>✎</button>
-                <button className="text-xs px-1.5 py-1" style={{ color: "var(--ink-soft)" }} onClick={() => onDeleteMSI(m.id)}>✕</button>
+                {BotonBorrar(m.id, onDeleteMSI)}
               </div>
             </div>
             <div className="flex items-center gap-2 mt-1.5">
@@ -1354,7 +1308,7 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
           <label className="block text-xs font-semibold mb-1" style={{ color: "var(--ink-soft)" }}>Cada cuando?</label>
           <div className="flex flex-wrap gap-1.5 mb-3">
             {[["semanal", "Semanal"], ["quincenal", "Quincenal"], ["mensual", "Mensual"]].map(([v, l]) => (
-              <button key={v} onClick={() => setFrecuencia(v)} className="chip"
+              <button key={v} onClick={() => { if (v !== frecuencia) { setDiaPago(""); setDiaPago2(""); } setFrecuencia(v); }} className="chip"
                 style={frecuencia === v ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)" } : {}}>
                 {l}
               </button>
@@ -1424,14 +1378,14 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
           <label className="block text-xs font-semibold mb-1" style={{ color: "var(--ink-soft)" }}>Medio de pago</label>
           <div className="flex flex-wrap gap-1.5 mb-3">
             {MEDIOS.map((m) => (
-              <button key={m} onClick={() => { setMedio(m); if (m !== "credito") setPagoTarjetaId(""); }} className="chip"
+              <button key={m} onClick={() => setMedio(m)} className="chip"
                 style={medio === m ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)" } : {}}>
                 {MEDIOS_LABEL[m]}
               </button>
             ))}
           </div>
 
-          {medio === "credito" && (
+          {llevaTarjeta && (
             <>
               <label className="block text-xs font-semibold mb-1" style={{ color: "var(--ink-soft)" }}>Tarjeta</label>
               {tarjetasActivas.length > 0 ? (
@@ -1502,9 +1456,10 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
 }
 
 /* ---------- Tab Analisis (F5) ---------- */
-function TabAnalisis({ gastos, sobres, tarjetas, presupSemanal, onNavToWeek, inicioSobres }) {
-  const { money, weekStartOf, weekOf, weekLabel, categorias, catLabel, catColor, weekDayOrder, diaInicio } = useCuenta();
-  const [excluir, setExcluir] = useState(false);
+function TabAnalisis({ gastos, sobres, tarjetas, onNavToWeek, inicioSobres }) {
+  const { money, weekStartOf, weekOf, weekLabel, categoriasTodas: categorias, weekDayOrder } = useCuenta();
+  const [conDeudas, setConDeudas] = useState(false);
+  const [conRenta, setConRenta] = useState(true);
   const [periodo, setPeriodo] = useState("semana");
   const [modoDia, setModoDia] = useState("monto");
   const [vistaTemp, setVistaTemp] = useState("semana");
@@ -1513,7 +1468,9 @@ function TabAnalisis({ gastos, sobres, tarjetas, presupSemanal, onNavToWeek, ini
 
   const hoy = new Date();
   const wsActual = toStr(weekStartOf(hoy));
-  const gf = excluir ? gastos.filter((g) => g.categoria !== "tarjetas" && g.categoria !== "renta") : gastos;
+  // los pagos de deuda duplicarian las compras que ya se contaron: van aparte
+  const gf = gastos.filter((g) => (conDeudas || !esPagoDeuda(g)) && (conRenta || g.categoria !== "renta"));
+  const presupSemanal = sobres.filter((s) => !s.es_ahorro).reduce((a, s) => a + Number(s.aportacion_semanal), 0);
 
   let gastosEnPeriodo;
   let periodoLabel = "";
@@ -1578,11 +1535,13 @@ function TabAnalisis({ gastos, sobres, tarjetas, presupSemanal, onNavToWeek, ini
   });
 
   const wsInicio = inicioSobres ? toStr(weekStartOf(fromStr(inicioSobres))) : wsActual;
-  const tendencia = todasSemanas.filter((ws) => ws >= wsInicio).slice(-8).map((ws) => {
+  // contra el presupuesto de los sobres solo se compara lo que salio de un sobre
+  const deSobres = gastos.filter((g) => g.sobre_id);
+  const tendencia = [...new Set(deSobres.map((g) => weekOf(g.fecha)))].sort().filter((ws) => ws >= wsInicio).slice(-8).map((ws) => {
     const diff = Math.round((fromStr(wsActual).getTime() - fromStr(ws).getTime()) / (7 * 86400000));
     return {
       label: diff === 0 ? "Esta" : `Hace ${diff}`,
-      gasto: gf.filter((g) => weekOf(g.fecha) === ws).reduce((sum, g) => sum + Number(g.monto), 0),
+      gasto: deSobres.filter((g) => weekOf(g.fecha) === ws).reduce((sum, g) => sum + Number(g.monto), 0),
     };
   });
 
@@ -1603,9 +1562,13 @@ function TabAnalisis({ gastos, sobres, tarjetas, presupSemanal, onNavToWeek, ini
     <div>
       <div className="flex items-center justify-between mb-3">
         <h2 className="text-base font-bold" style={{ color: "var(--ink)" }}>Analisis</h2>
-        <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none" style={{ color: "var(--ink-soft)" }}>
-          <input type="checkbox" checked={excluir} onChange={() => setExcluir(!excluir)} className="rounded" />Sin tarjetas/renta
-        </label>
+        <div className="flex gap-3">
+          {[["Renta", conRenta, setConRenta], ["Pagos de deudas", conDeudas, setConDeudas]].map(([l, v, set]) => (
+            <label key={l} className="flex items-center gap-1.5 text-xs cursor-pointer select-none" style={{ color: "var(--ink-soft)" }}>
+              <input type="checkbox" checked={v} onChange={() => set(!v)} className="rounded" />{l}
+            </label>
+          ))}
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-1.5 mb-2">
@@ -1719,7 +1682,7 @@ function TabAnalisis({ gastos, sobres, tarjetas, presupSemanal, onNavToWeek, ini
           <LineChart data={tendencia}>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
             <XAxis dataKey="label" tick={{ fontSize: 10, fill: "var(--ink-soft)" }} axisLine={false} tickLine={false} />
-            <YAxis tick={{ fontSize: 10, fill: "var(--ink-soft)" }} axisLine={false} tickLine={false} width={45} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
+            <YAxis tick={{ fontSize: 10, fill: "var(--ink-soft)" }} axisLine={false} tickLine={false} width={45} tickFormatter={(v) => (v >= 1000 ? `$${+(v / 1000).toFixed(1)}k` : `$${v}`)} />
             <Tooltip {...ttStyle} formatter={(v, name) => [money(v), name === "gasto" ? "Gasto" : "Meta"]} />
             <ReferenceLine y={presupSemanal} stroke="var(--green)" strokeDasharray="5 5" label={{ value: `Meta ${money(presupSemanal)}`, position: "insideTopRight", fontSize: 9, fill: "var(--green)" }} />
             <Line type="monotone" dataKey="gasto" stroke="var(--ink)" strokeWidth={2} dot={{ r: 3, fill: "var(--ink)" }} />
@@ -1737,7 +1700,7 @@ function TabAnalisis({ gastos, sobres, tarjetas, presupSemanal, onNavToWeek, ini
 
         const tarjetasActivas = (tarjetas || []).filter((t) => t.activo);
         const porTarjeta = tarjetasActivas.map((t) => {
-          const gs = gastosEnPeriodo.filter((g) => g.tarjeta_id === t.id);
+          const gs = gastosEnPeriodo.filter((g) => g.medio_pago === "credito" && g.tarjeta_id === t.id);
           return { nombre: t.nombre, banco: t.banco, ultimos4: t.ultimos4, total: gs.reduce((a, g) => a + Number(g.monto), 0), count: gs.length };
         }).filter((x) => x.total > 0).sort((a, b) => b.total - a.total);
         const maxTarjeta = porTarjeta.length > 0 ? porTarjeta[0].total : 1;
@@ -1824,6 +1787,14 @@ function SettingsPanel({ tema, onChangeTema, fondoCustom, onChangeFondo, onClose
   const [pinActivo, setPinActivo] = useState(hasPin());
   const [pinInput, setPinInput] = useState("");
   const [showPinSetup, setShowPinSetup] = useState(false);
+  const [catMsg, setCatMsg] = useState("");
+  const [catBorrar, setCatBorrar] = useState(null);
+  const quitarCat = async (nombre) => {
+    if (catBorrar !== nombre) return setCatBorrar(nombre);
+    const { error } = await removeCategoria(nombre);
+    setCatMsg(error ? "No se pudo quitar la categoria." : "");
+    setCatBorrar(null);
+  };
 
   const handleImageUpload = (e) => {
     const file = e.target.files?.[0];
@@ -1855,7 +1826,9 @@ function SettingsPanel({ tema, onChangeTema, fondoCustom, onChangeFondo, onClose
     const label = newCatNombre.trim();
     if (!nombre) return;
     const orden = categorias.length + 1;
-    await addCategoria({ nombre, label, color: newCatColor, orden });
+    const { error } = await addCategoria({ nombre, label, color: newCatColor, orden });
+    setCatMsg(error ? "No se pudo agregar la categoria." : "");
+    if (error) return;
     setNewCatNombre("");
     setShowAddCat(false);
   };
@@ -1900,11 +1873,12 @@ function SettingsPanel({ tema, onChangeTema, fondoCustom, onChangeFondo, onClose
               <span className="w-3 h-3 rounded-full" style={{ background: c.color }} />
               <span className="text-sm font-semibold flex-1" style={{ color: "var(--ink)" }}>{c.label}</span>
               {categorias.length > 1 && (
-                <button onClick={() => removeCategoria(c.nombre)} className="text-xs px-1.5 py-0.5" style={{ color: "var(--ink-soft)" }}>✕</button>
+                <button onClick={() => quitarCat(c.nombre)} className="text-xs px-1.5 py-0.5 rounded-lg" style={catBorrar === c.nombre ? { background: "var(--red)", color: "#fff" } : { color: "var(--ink-soft)" }}>{catBorrar === c.nombre ? "¿Quitar?" : "✕"}</button>
               )}
             </div>
           ))}
         </div>
+        {catMsg && <div className="text-xs mb-2" style={{ color: "var(--red)" }}>{catMsg}</div>}
         {showAddCat ? (
           <div className="rounded-xl p-3 mb-5" style={{ background: "var(--paper)", border: "1px solid var(--line)" }}>
             <input type="text" value={newCatNombre} onChange={(e) => setNewCatNombre(e.target.value)} placeholder="Nombre de categoria"
@@ -2087,18 +2061,22 @@ function SettingsPanel({ tema, onChangeTema, fondoCustom, onChangeFondo, onClose
 function AppMain() {
   const { perfil, logout } = useAuth();
   const cuentaId = perfil?.cuenta_id;
-  const { money, weekStartOf, weekOf, weekLabel, diaInicio, loaded: cuentaLoaded } = useCuenta();
+  const { money, weekStartOf, weekOf, diaInicio, loaded: cuentaLoaded } = useCuenta();
 
   useEffect(() => { logEvento("app_abierta"); }, []);
 
-  const [sobres, setSobres] = useState([]);
+  // todos, tambien los archivados: sus gastos viejos deben conservar el nombre
+  const [sobresTodos, setSobres] = useState([]);
+  const sobres = useMemo(() => sobresTodos.filter((s) => s.activo), [sobresTodos]);
+  // cambia al volver a la app otro dia, para que "hoy" no se quede viejo
+  const [hoyStr, setHoyStr] = useState(() => toStr(new Date()));
+  const ultimaCarga = useRef(0);
   const [gastos, setGastos] = useState([]);
   const [cierres, setCierres] = useState([]);
   const [pagos, setPagos] = useState([]);
   const [msi, setMsi] = useState([]);
   const [ingresos, setIngresos] = useState([]);
   const [tarjetas, setTarjetas] = useState([]);
-  const [presupSemanal, setPresupSemanal] = useState(3000);
   const [inicioSobres, setInicioSobres] = useState(toStr(new Date()));
   const [tema, setTemaState] = useState(perfil?.tema || "claro");
   const [loading, setLoading] = useState(true);
@@ -2122,38 +2100,51 @@ function AppMain() {
   const [quincenaOculta, setQuincenaOculta] = useState(() => invitacionOculta(cuentaId));
 
   const cargarDatos = useCallback(async () => {
-    if (!cuentaId) return;
+    // esperar la configuracion: cerrar semanas con otro dia de inicio daria saldos mal
+    if (!cuentaId || !cuentaLoaded) return;
+    ultimaCarga.current = Date.now();
     const [sobresRes, gastosRes, cierresRes, pagosRes, msiRes, tarjetasRes, cuentaRes, ingresosRes] = await Promise.all([
-      supabase.from("sobres").select("*").eq("cuenta_id", cuentaId).eq("activo", true).order("orden"),
-      supabase.from("gastos").select("*").eq("cuenta_id", cuentaId).order("fecha", { ascending: false }),
+      supabase.from("sobres").select("*").eq("cuenta_id", cuentaId).order("orden"),
+      traerGastos(cuentaId),
       supabase.from("cierres").select("*").eq("cuenta_id", cuentaId).order("semana", { ascending: false }),
       supabase.from("pagos_recurrentes").select("*").eq("cuenta_id", cuentaId).order("nombre"),
       supabase.from("compras_msi").select("*").eq("cuenta_id", cuentaId).order("fecha_compra", { ascending: false }),
       supabase.from("tarjetas").select("*").eq("cuenta_id", cuentaId).order("nombre"),
-      supabase.from("cuentas").select("presupuesto_semanal, inicio_sobres").eq("id", cuentaId).single(),
+      supabase.from("cuentas").select("inicio_sobres").eq("id", cuentaId).single(),
       supabase.from("ingresos").select("*").eq("cuenta_id", cuentaId).order("fecha", { ascending: false }),
     ]);
-    if (sobresRes.error || gastosRes.error || cierresRes.error) { setErr("Error cargando datos."); setLoading(false); return; }
+    if (sobresRes.error || gastosRes.error || cierresRes.error) { setErr("Error cargando datos. Revisa tu conexion."); setLoading(false); return; }
+    // sin estas tablas la quincena saldria con dinero de mas: avisar en vez de callar
+    setErr(pagosRes.error || msiRes.error || tarjetasRes.error || ingresosRes.error ? "No cargaron todos tus pagos o ingresos; la quincena puede estar mal. Vuelve a abrir la app." : "");
     setSobres(sobresRes.data || []); setGastos(gastosRes.data || []); setCierres(cierresRes.data || []);
     setPagos(pagosRes.data || []); setMsi(msiRes.data || []); setTarjetas(tarjetasRes.data || []);
     setIngresos(ingresosRes.data || []);
-    if (cuentaRes.data) {
-      setPresupSemanal(Number(cuentaRes.data.presupuesto_semanal) || 3000);
-      if (cuentaRes.data.inicio_sobres) setInicioSobres(cuentaRes.data.inicio_sobres);
-    }
+    if (cuentaRes.data?.inicio_sobres) setInicioSobres(cuentaRes.data.inicio_sobres);
     setLoading(false);
 
     programarNotificaciones(pagosRes.data || [], tarjetasRes.data || []);
 
-    const result = await autoClose(sobresRes.data || [], gastosRes.data || [], cierresRes.data || [], cuentaId, weekStartOf, weekOf);
+    const result = await autoClose((sobresRes.data || []).filter((s) => s.activo), gastosRes.data || [], cierresRes.data || [], cuentaId, weekStartOf, weekOf);
     if (result.nuevos.length > 0) {
-      setCierres((prev) => [...prev, ...result.nuevos]);
-      const { data: sa } = await supabase.from("sobres").select("*").eq("cuenta_id", cuentaId).eq("activo", true).order("orden");
+      setCierres((prev) => [...prev.filter((c) => !result.nuevos.some((n) => n.semana === c.semana)), ...result.nuevos]);
+      const { data: sa } = await supabase.from("sobres").select("*").eq("cuenta_id", cuentaId).order("orden");
       if (sa) setSobres(sa);
     }
-  }, [cuentaId, weekStartOf, weekOf]);
+  }, [cuentaId, cuentaLoaded, weekStartOf, weekOf]);
 
   useEffect(() => { cargarDatos(); }, [cargarDatos]);
+
+  /* Al volver a la app: el telefono la deja dormida, asi que la fecha y los datos
+     se quedan como estaban. Recargar si paso mas de un minuto. */
+  useEffect(() => {
+    const alVolver = () => {
+      if (document.visibilityState !== "visible") return;
+      setHoyStr(toStr(new Date()));
+      if (ultimaCarga.current && Date.now() - ultimaCarga.current > 60000) cargarDatos();
+    };
+    document.addEventListener("visibilitychange", alVolver);
+    return () => document.removeEventListener("visibilitychange", alVolver);
+  }, [cargarDatos]);
 
   // Quincena: la copia local pinta de inmediato; la base manda en cuanto responde
   useEffect(() => {
@@ -2164,16 +2155,16 @@ function AppMain() {
   }, [cuentaId]);
 
   const quincena = useMemo(() => (quincenaCfg
-    ? calcularQuincena({ sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, gastos, ingresos, pagos, tarjetas, msi, sobres, weekOf, diaInicioSemana: diaInicio })
-    : null), [quincenaCfg, gastos, ingresos, pagos, tarjetas, msi, sobres, weekOf, diaInicio]);
+    ? calcularQuincena({ sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, gastos, ingresos, pagos, tarjetas, msi, sobres, weekOf, diaInicioSemana: diaInicio, hoy: fromStr(hoyStr) })
+    : null), [quincenaCfg, gastos, ingresos, pagos, tarjetas, msi, sobres, weekOf, diaInicio, hoyStr]);
 
   const historialQ = useMemo(() => (quincenaCfg
-    ? historialQuincenas({ gastos, ingresos, sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, limite: 6 })
-    : []), [quincenaCfg, gastos, ingresos]);
+    ? historialQuincenas({ gastos, ingresos, sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, limite: 6, hoy: fromStr(hoyStr) })
+    : []), [quincenaCfg, gastos, ingresos, hoyStr]);
 
   const sueldosQ = useMemo(() => (quincenaCfg
-    ? sueldosQuincena({ sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, gastos, ingresos, pagos, tarjetas, msi, weekOf, diaInicioSemana: diaInicio })
-    : []), [quincenaCfg, gastos, ingresos, pagos, tarjetas, msi, weekOf, diaInicio]);
+    ? sueldosQuincena({ sueldo: quincenaCfg.sueldo, dia1: quincenaCfg.dia1, dia2: quincenaCfg.dia2, gastos, ingresos, pagos, tarjetas, msi, weekOf, diaInicioSemana: diaInicio, hoy: fromStr(hoyStr) })
+    : []), [quincenaCfg, gastos, ingresos, pagos, tarjetas, msi, weekOf, diaInicio, hoyStr]);
 
   const consumoQ = useMemo(() => (sueldosQ.length ? consumoPorCategoria(gastos, sueldosQ[0].inicio, sueldosQ[0].fin) : null), [gastos, sueldosQ]);
   const deudaQ = useMemo(() => deudaPrestamos(ingresos, gastos), [ingresos, gastos]);
@@ -2197,7 +2188,7 @@ function AppMain() {
         else if (payload.eventType === "UPDATE") setGastos((prev) => prev.map((g) => (g.id === payload.new.id ? payload.new : g)));
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "sobres", filter: `cuenta_id=eq.${cuentaId}` }, () => {
-        supabase.from("sobres").select("*").eq("cuenta_id", cuentaId).eq("activo", true).order("orden").then(({ data }) => { if (data) setSobres(data); });
+        supabase.from("sobres").select("*").eq("cuenta_id", cuentaId).order("orden").then(({ data }) => { if (data) setSobres(data); });
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "cierres", filter: `cuenta_id=eq.${cuentaId}` }, () => {
         supabase.from("cierres").select("*").eq("cuenta_id", cuentaId).order("semana", { ascending: false }).then(({ data }) => { if (data) setCierres(data); });
@@ -2232,36 +2223,59 @@ function AppMain() {
 
   useEffect(() => { initCrashlytics(perfil?.user_id); }, []);
 
+  /* Un gasto de la semana que ya cerro tambien mueve el saldo de su sobre */
+  const ajustarCierre = async (cambios) => {
+    const r = ajustarUltimoCierre({ cierres, sobres, cambios, weekOf });
+    if (!r) return;
+    const { cierre, saldos } = r;
+    const res = await Promise.all([
+      supabase.from("cierres").update({ detalle: cierre.detalle, total_a_ahorro: cierre.total_a_ahorro }).eq("cuenta_id", cuentaId).eq("semana", cierre.semana),
+      ...saldos.map((s) => supabase.from("sobres").update({ saldo_acumulado: s.saldo_acumulado }).eq("id", s.sobre_id)),
+    ]);
+    if (res.some((x) => x.error)) setErr("El gasto se guardo, pero no se pudo ajustar el saldo de su sobre.");
+    setCierres((prev) => prev.map((c) => (c.semana === cierre.semana ? cierre : c)));
+    setSobres((prev) => prev.map((s) => { const n = saldos.find((x) => x.sobre_id === s.id); return n ? { ...s, saldo_acumulado: n.saldo_acumulado } : s; }));
+  };
+
   const addGasto = async (gasto) => {
     // Actualizacion local inmediata: no depender del evento realtime,
     // que puede no estar conectado aun (ej. primer gasto tras onboarding)
     const { data, error } = await supabase.from("gastos").insert({ ...gasto, cuenta_id: cuentaId, usuario_id: perfil.user_id }).select().single();
     if (error) throw error;
     setGastos((prev) => (prev.some((g) => g.id === data.id) ? prev : [data, ...prev]));
+    await ajustarCierre([{ gasto: data, signo: 1 }]);
     mostrarToast("✓ Gasto guardado");
     logEvento("gasto_guardado", { con_sobre: !!gasto.sobre_id, medio: gasto.medio_pago });
   };
   const deleteGasto = async (id) => {
     const { error } = await supabase.from("gastos").delete().eq("id", id);
-    if (error) setErr("Error al borrar gasto.");
-    else setGastos((prev) => prev.filter((g) => g.id !== id));
+    if (error) { setErr("Error al borrar gasto."); return; }
+    const viejo = gastos.find((g) => g.id === id);
+    setGastos((prev) => prev.filter((g) => g.id !== id));
+    await ajustarCierre([{ gasto: viejo, signo: -1 }]);
   };
   const editGasto = async (id, cambios) => {
     const { error } = await supabase.from("gastos").update(cambios).eq("id", id);
     if (error) throw error;
+    const viejo = gastos.find((g) => g.id === id);
     setGastos((prev) => prev.map((g) => (g.id === id ? { ...g, ...cambios } : g)));
+    await ajustarCierre([{ gasto: viejo, signo: -1 }, { gasto: { ...viejo, ...cambios }, signo: 1 }]);
   };
 
   const saveSobre = async ({ id, saldo_inicial, ...datos }) => {
-    if (id) { const { error } = await supabase.from("sobres").update(datos).eq("id", id); if (error) throw error; }
+    if (id) {
+      const { error } = await supabase.from("sobres").update(datos).eq("id", id);
+      if (error) throw error;
+      setSobres((prev) => prev.map((s) => (s.id === id ? { ...s, ...datos } : s)));
+    }
     else {
       const maxOrden = sobres.filter((s) => !s.es_ahorro).length;
-      const { error } = await supabase.from("sobres").insert({ ...datos, cuenta_id: cuentaId, saldo_acumulado: saldo_inicial || 0, es_ahorro: false, orden: maxOrden + 1 });
+      const { data, error } = await supabase.from("sobres").insert({ ...datos, cuenta_id: cuentaId, saldo_acumulado: saldo_inicial || 0, es_ahorro: false, orden: maxOrden + 1 }).select().single();
       if (error) throw error;
+      setSobres((prev) => (prev.some((s) => s.id === data.id) ? prev : [...prev, data]));
     }
   };
-  const deleteSobre = async (id) => { const { error } = await supabase.from("sobres").update({ activo: false }).eq("id", id); if (error) throw error; setSobres((prev) => prev.filter((s) => s.id !== id)); };
-  const savePresup = async (valor) => { const { error } = await supabase.from("cuentas").update({ presupuesto_semanal: valor }).eq("id", cuentaId); if (error) { setErr("Error al guardar presupuesto."); return; } setPresupSemanal(valor); };
+  const deleteSobre = async (id) => { const { error } = await supabase.from("sobres").update({ activo: false }).eq("id", id); if (error) throw error; setSobres((prev) => prev.map((s) => (s.id === id ? { ...s, activo: false } : s))); };
 
   const savePago = async ({ id, ...datos }) => {
     if (id) { const { error } = await supabase.from("pagos_recurrentes").update(datos).eq("id", id); if (error) throw error; setPagos((prev) => prev.map((p) => (p.id === id ? { ...p, ...datos } : p))); }
@@ -2302,18 +2316,18 @@ function AppMain() {
       const { error } = await supabase.from("sobres").update({ saldo_acumulado }).eq("id", id);
       if (error) throw error;
     }
-    const { data } = await supabase.from("sobres").select("*").eq("cuenta_id", cuentaId).eq("activo", true).order("orden");
+    const { data } = await supabase.from("sobres").select("*").eq("cuenta_id", cuentaId).order("orden");
     if (data) setSobres(data);
   };
 
   const navToWeek = (weekOffset) => { setOffset(weekOffset); setTab("semana"); };
 
-  const pagarRecurrente = (pago) => { setShowPagoForm({ monto: String(pago.monto_estimado), sobre_id: pago.destino_sobre_id || "", fuera: !pago.destino_sobre_id, medio_pago: pago.medio_pago || "debito", categoria: pago.categoria, nota: pago.nombre, _pagoId: pago.id }); };
+  const pagarRecurrente = (pago) => { setShowPagoForm({ monto: String(pago.monto_estimado), sobre_id: pago.destino_sobre_id || "", fuera: !pago.destino_sobre_id, medio_pago: pago.medio_pago || "debito", tarjeta_id: pago.tarjeta_id || "", categoria: pago.categoria, nota: pago.nombre, _pagoId: pago.id }); };
   const confirmarPago = async (gasto) => {
     await addGasto(gasto);
     setShowPagoForm(null);
   };
-  const posponerPago = async (id) => { const sig = toStr(addDays(new Date(), 7)); await supabase.from("pagos_recurrentes").update({ pospuesto_hasta: sig }).eq("id", id); setPagos((prev) => prev.map((p) => (p.id === id ? { ...p, pospuesto_hasta: sig } : p))); };
+  const posponerPago = async (id) => { const sig = toStr(addDays(new Date(), 7)); const { error } = await supabase.from("pagos_recurrentes").update({ pospuesto_hasta: sig }).eq("id", id); if (error) { setErr("No se pudo posponer."); return; } setPagos((prev) => prev.map((p) => (p.id === id ? { ...p, pospuesto_hasta: sig } : p))); };
   /* De que sueldo sale un pago fijo: el de su fecha o el que sigue */
   const cambiarSueldoPago = async (id, con_siguiente_sueldo) => {
     const { error } = await supabase.from("pagos_recurrentes").update({ con_siguiente_sueldo }).eq("id", id);
@@ -2321,13 +2335,10 @@ function AppMain() {
     setPagos((prev) => prev.map((p) => (p.id === id ? { ...p, con_siguiente_sueldo } : p)));
   };
 
-  const pagarTarjeta = (tarjeta, estimado) => {
-    const pagoRec = pagos.find((p) => p.tarjeta_id === tarjeta.id);
-    const montoEst = estimado?.total || (pagoRec ? Number(pagoRec.monto_estimado) : 0);
+  const pagarTarjeta = (tarjeta, monto) => {
     setShowPagoForm({
-      monto: String(Math.round(montoEst)), fuera: true, medio_pago: "debito",
-      categoria: "tarjetas", nota: `Pago ${tarjeta.nombre}`,
-      _pagoId: pagoRec?.id || null,
+      monto: monto > 0 ? monto.toFixed(2) : "", fuera: true, medio_pago: "debito",
+      categoria: "tarjetas", nota: `Pago ${tarjeta.nombre}`, tarjeta_id: tarjeta.id,
     });
   };
 
@@ -2356,7 +2367,6 @@ function AppMain() {
 
   const temaObj = TEMAS[tema] || TEMAS.claro;
   const hoy = new Date();
-  const viewedWS = toStr(addDays(weekStartOf(hoy), offset * 7));
 
   return (
     <div className={`app-root md3 min-h-screen${fondoCustom ? " has-bg" : ""}`} style={{
@@ -2433,14 +2443,14 @@ function AppMain() {
           <GuiaPilar1 gastosCount={gastos.length} onAvanzar={avanzarManual} />
         )}
 
-        {tab === "semana" && <TabSemana sobres={sobres} gastos={gastos} cierres={cierres} pagos={pagos} tarjetas={tarjetas} msi={msi} presupSemanal={presupSemanal} offset={offset} setOffset={setOffset} onAdd={addGasto} onDelete={deleteGasto} onEditGasto={editGasto} onPagar={pagarRecurrente} onPosponer={posponerPago} onPagarTarjeta={pagarTarjeta}
+        {tab === "semana" && <TabSemana sobres={sobres} sobresTodos={sobresTodos} gastos={gastos} cierres={cierres} pagos={pagos} tarjetas={tarjetas} msi={msi} offset={offset} setOffset={setOffset} onAdd={addGasto} onDelete={deleteGasto} onEditGasto={editGasto} onPagar={pagarRecurrente} onPosponer={posponerPago} onPagarTarjeta={pagarTarjeta}
           quincenaSlot={pilar >= 4 && (quincena
             ? <QuincenaCard sueldo={sueldosQ[0]} onAbrir={() => { logEvento("quincena_detalle_abierto"); setQuincenaVista("detalle"); }} />
             : !quincenaOculta && <QuincenaInvitacion onConfigurar={() => setQuincenaVista("config")} onOcultar={() => { ocultarInvitacion(cuentaId); setQuincenaOculta(true); }} />)} />}
-        {tab === "libreta" && <TabLibreta sobres={sobres} gastos={gastos} tarjetas={tarjetas} onEditGasto={editGasto} onDelete={deleteGasto} />}
-        {tab === "sobres" && <TabSobres sobres={sobres} gastos={gastos} cierres={cierres} presupSemanal={presupSemanal} onSaveSobre={saveSobre} onDeleteSobre={deleteSobre} onSavePresup={savePresup} onConfigSaldos={configSaldos} />}
+        {tab === "libreta" && <TabLibreta sobres={sobres} sobresTodos={sobresTodos} gastos={gastos} tarjetas={tarjetas} onEditGasto={editGasto} onDelete={deleteGasto} />}
+        {tab === "sobres" && <TabSobres sobres={sobres} gastos={gastos} cierres={cierres} onSaveSobre={saveSobre} onDeleteSobre={deleteSobre} onConfigSaldos={configSaldos} />}
         {tab === "pagos" && <TabPagos pagos={pagos} sobres={sobres} msi={msi} tarjetas={tarjetas} gastos={gastos} onSavePago={savePago} onDeletePago={deletePago} onPagar={pagarRecurrente} onSaveMSI={saveMSI} onDeleteMSI={deleteMSI} onSaveTarjeta={saveTarjeta} onDeleteTarjeta={deleteTarjeta} onPagarTarjeta={pagarTarjeta} />}
-        {tab === "analisis" && <TabAnalisis gastos={gastos} sobres={sobres} tarjetas={tarjetas} presupSemanal={presupSemanal} onNavToWeek={navToWeek} inicioSobres={inicioSobres} />}
+        {tab === "analisis" && <TabAnalisis gastos={gastos} sobres={sobres} tarjetas={tarjetas} onNavToWeek={navToWeek} inicioSobres={inicioSobres} />}
       </div>
 
       {toast && (
@@ -2450,8 +2460,8 @@ function AppMain() {
         </div>
       )}
 
-      {showPagoForm && <GastoForm sobres={sobres} tarjetas={tarjetas} viewedWS={viewedWS} isCurrent={true} onAdd={confirmarPago} onClose={() => setShowPagoForm(null)} prefill={showPagoForm} />}
-      {showSettings && <SettingsPanel tema={tema} onChangeTema={cambiarTema} fondoCustom={fondoCustom} onChangeFondo={cambiarFondo} onClose={() => setShowSettings(false)} gastos={gastos} sobres={sobres} pagos={pagos} tarjetas={tarjetas} quincenaCfg={quincenaCfg} onQuincena={() => { setShowSettings(false); setQuincenaVista("config"); }} />}
+      {showPagoForm && <GastoForm sobres={sobres} tarjetas={tarjetas} viewedWS={toStr(weekStartOf(new Date()))} isCurrent={true} onAdd={confirmarPago} onClose={() => setShowPagoForm(null)} prefill={showPagoForm} />}
+      {showSettings && <SettingsPanel tema={tema} onChangeTema={cambiarTema} fondoCustom={fondoCustom} onChangeFondo={cambiarFondo} onClose={() => setShowSettings(false)} gastos={gastos} sobres={sobresTodos} pagos={pagos} tarjetas={tarjetas} quincenaCfg={quincenaCfg} onQuincena={() => { setShowSettings(false); setQuincenaVista("config"); }} />}
       {quincenaVista === "detalle" && quincena && <QuincenaDetalle sueldos={sueldosQ} consumo={consumoQ} deuda={deudaQ} ingresos={quincena.ingresos} onCambiarSueldo={cambiarSueldoPago} onClose={() => setQuincenaVista(null)} onConfigurar={() => setQuincenaVista("config:detalle")} onAddIngreso={addIngreso} onDeleteIngreso={deleteIngreso} historial={historialQ} />}
       {quincenaVista?.startsWith("config") && <QuincenaConfig cfg={quincenaCfg} onSave={saveQuincena} onClose={() => setQuincenaVista((v) => (v === "config:detalle" ? "detalle" : null))} />}
 
@@ -2484,7 +2494,7 @@ export default function App() {
 }
 
 function AppContent() {
-  const { session, perfil, cargando, recuperandoPass } = useAuth();
+  const { session, perfil, cargando, recuperandoPass, errorPerfil } = useAuth();
   const [pinOk, setPinOk] = useState(!hasPin() || isUnlocked());
   const [showLogin, setShowLogin] = useState(false);
   const [tourDone, setTourDone] = useState(!needsTour());
@@ -2495,6 +2505,12 @@ function AppContent() {
     return <Login />;
   }
   if (recuperandoPass) return <NuevaPassword />;
+  if (!perfil && errorPerfil) return (
+    <div className="min-h-screen flex flex-col items-center justify-center gap-3 px-6 text-center" style={{ background: "#F6F4ED", color: "#22324A" }}>
+      <div className="text-sm">No pudimos cargar tu cuenta. Revisa tu conexión.</div>
+      <button onClick={() => window.location.reload()} className="text-sm font-bold px-4 py-2 rounded-xl" style={{ background: "#0B7A4B", color: "#fff" }}>Reintentar</button>
+    </div>
+  );
   if (!perfil) return <OnboardingWizard />;
   if (!tourDone) return <WelcomeTour onDone={() => { logEvento("tour_completado"); markTourDone(); setTourDone(true); }} />;
   if (hasPin() && !pinOk) return <PinLock nombre={perfil.nombre} onUnlock={() => setPinOk(true)} />;

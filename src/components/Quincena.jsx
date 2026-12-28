@@ -112,6 +112,14 @@ function IngresoForm({ onGuardar, onCerrar, hoy }) {
   );
 }
 
+/* Borrar pide un segundo toque */
+function BorrarDosToques({ etiqueta, onBorrar }) {
+  const [seguro, setSeguro] = useState(false);
+  return seguro
+    ? <button onClick={onBorrar} onBlur={() => setSeguro(false)} className="text-xs font-bold px-2 py-1 rounded-lg" style={{ background: "var(--red)", color: "#fff" }}>¿Borrar?</button>
+    : <button onClick={() => setSeguro(true)} aria-label={`Borrar ${etiqueta}`} className="text-sm px-2 py-1" style={{ color: "var(--ink-soft)" }}>✕</button>;
+}
+
 /* ---------- Piezas compartidas por la tarjeta y el detalle ---------- */
 const corto = (s) => { const d = fromStr(s); return `${d.getDate()} ${MESES[d.getMonth()]}`; };
 const suave = { color: "var(--ink-soft)" };
@@ -311,7 +319,7 @@ export function QuincenaDetalle({ sueldos, consumo, deuda = 0, ingresos = [], hi
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <span className="num text-sm font-bold" style={{ color: "var(--green)" }}>+ {money(Math.round(i.monto))}</span>
-                {onDeleteIngreso && <button onClick={() => onDeleteIngreso(i.id)} aria-label={`Borrar ${i.concepto}`} className="text-sm px-2 py-1" style={suave}>✕</button>}
+                {onDeleteIngreso && <BorrarDosToques etiqueta={i.concepto} onBorrar={() => onDeleteIngreso(i.id)} />}
               </div>
             </div>
           ))}

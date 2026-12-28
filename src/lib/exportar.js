@@ -1,3 +1,5 @@
+import { toStr } from "./config";
+
 /* Exportar gastos a CSV (abre en Excel). En la app nativa usa compartir;
    en el navegador descarga el archivo. */
 const IS_NATIVE = typeof window !== "undefined" && window.Capacitor?.isNativePlatform?.();
@@ -23,7 +25,7 @@ export function construirCSV(gastos, sobres, tarjetas = []) {
 
 export async function exportGastosCSV(gastos, sobres, tarjetas = []) {
   const csv = construirCSV(gastos, sobres, tarjetas);
-  const filename = `sobres-semanales-gastos-${new Date().toISOString().slice(0, 10)}.csv`;
+  const filename = `sobres-semanales-gastos-${toStr(new Date())}.csv`;
 
   if (IS_NATIVE) {
     try {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { getPagosProximos, getCicloActual, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI, evolucionMSI } from "./pagos";
-import { createWeekHelpers } from "./config";
+import { getPagosProximos, getCicloActual, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI, evolucionMSI, gastoDePago } from "./pagos";
+import { createWeekHelpers, toStr } from "./config";
 
 /* "Hoy" fijo: miercoles 2026-07-01 (dia 1 del mes, dia 3 de la semana).
    Semana sabado-viernes → la actual empieza el 2026-06-27. */
@@ -125,6 +125,20 @@ describe("getPagosProximos", () => {
     expect(r[0]._diaProximo).toBe(15); // el pago del dia 1 no tapa al del 15
   });
 
+  it("mensual: avisa a fin de mes lo que vence al empezar el otro, y respeta inicia_el", () => {
+    const hoy = new Date(2026, 6, 30);
+    const p = pago({ dia_pago: 1 });
+    expect(getPagosProximos([p], [], weekStartOf, weekOf, hoy)).toHaveLength(1);
+    expect(getPagosProximos([{ ...p, inicia_el: "2026-09-01" }], [], weekStartOf, weekOf, hoy)).toHaveLength(0);
+  });
+
+  it("mensual: lo pagado tarde es del mes vencido, no del que sigue", () => {
+    const renta = pago({ nombre: "Renta", dia_pago: 29 });
+    const tarde = [gasto("2026-07-01", "renta ")]; // vencia el 29 de junio
+    expect(gastoDePago(renta, new Date(2026, 5, 29), tarde, weekOf)).toBeTruthy();
+    expect(gastoDePago(renta, new Date(2026, 6, 29), tarde, weekOf)).toBeUndefined();
+  });
+
   it("excluye inactivos, categoria tarjetas y pospuestos", () => {
     expect(run([pago({ activo: false })])).toHaveLength(0);
     expect(run([pago({ categoria: "tarjetas" })])).toHaveLength(0);
@@ -136,7 +150,7 @@ describe("getPagosProximos", () => {
 /* ============ getTarjetaRecordatorios ============ */
 describe("getTarjetaRecordatorios", () => {
   const tarjeta = (over = {}) => ({ id: "t1", nombre: "BBVA", activo: true, dia_pago: 3, ...over });
-  const run = (tarjetas, gastos = []) => getTarjetaRecordatorios(tarjetas, [], gastos, HOY);
+  const run = (tarjetas, gastos = []) => getTarjetaRecordatorios(tarjetas, gastos.map((g) => ({ categoria: "tarjetas", medio_pago: "debito", monto: 100, ...g })), HOY);
 
   it("avisa dentro de la ventana (-2 a +3 dias del dia de pago)", () => {
     expect(run([tarjeta({ dia_pago: 3 })])).toHaveLength(1);
@@ -146,6 +160,12 @@ describe("getTarjetaRecordatorios", () => {
   it("no avisa si ya se pago este mes (nota 'Pago <nombre>')", () => {
     expect(run([tarjeta()], [{ fecha: "2026-07-01", nota: "Pago BBVA" }])).toHaveLength(0);
     expect(run([tarjeta()], [{ fecha: "2026-06-03", nota: "Pago BBVA" }])).toHaveLength(1);
+  });
+
+  it("avisa aunque el vencimiento caiga en el mes que sigue", () => {
+    const r = getTarjetaRecordatorios([tarjeta({ dia_pago: 2 })], [], new Date(2026, 6, 30));
+    expect(r).toHaveLength(1);
+    expect(toStr(r[0]._vence)).toBe("2026-08-02");
   });
 
   it("con un abono parcial al estado de cuenta sigue avisando", () => {

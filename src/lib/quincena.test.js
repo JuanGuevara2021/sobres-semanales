@@ -244,6 +244,21 @@ describe("sueldosQuincena", () => {
     expect(liquidada.libre).toBeCloseTo(2300, 6);
   });
 
+  it("al cobrar, lo vencido sin pagar se sigue debiendo y conserva lo que se guardo para eso", () => {
+    const [ahora] = sueldosQuincena({ ...CASO, hoy: new Date(2026, 11, 31) });
+    expect(ahora.pagos.map((p) => p.nombre)).toContain("Pago Tarjeta A");
+    // sobraron 12300 del sueldo anterior: alcanzan para los 10000 vencidos
+    expect(ahora.apartado).toBeCloseTo(10000 + 7000 + 8000 + 600, 6);
+    expect(ahora.libre).toBeCloseTo(20000 - 7000 - 8000 - 600, 6);
+  });
+
+  it("la renta pagada el dia 1 no cuenta como la del mes nuevo", () => {
+    const tarde = gasto({ fecha: "2027-01-01", monto: 7000, medio_pago: "transferencia", categoria: "renta", nota: "Renta" });
+    const s = sueldosQuincena({ ...CASO, gastos: [...CASO.gastos, tarde], hoy: new Date(2027, 0, 2) });
+    expect(s[0].pagos.map((p) => p.nombre)).not.toContain("Renta");
+    expect(s[2].pagos.map((p) => p.nombre)).toContain("Renta");
+  });
+
   it("pagar en diciembre la tarjeta que vence en enero la quita del siguiente sueldo", () => {
     const pagoB = gasto({ fecha: "2026-12-26", monto: 8000, medio_pago: "debito", categoria: "tarjetas", nota: "Pago Tarjeta B" });
     const [, sig] = sueldosQuincena({ ...CASO, gastos: [...CASO.gastos, pagoB] });
