@@ -40,6 +40,19 @@ describe("pantalla por sueldo", () => {
     expect(html).toContain("Préstamos por devolver");
   });
 
+  it("el detalle pinta cada tipo de renglon, incluido un abono parcial", () => {
+    const tarjeta = { tipo: "tarjeta", id: "t", nombre: "Pago Tarjeta A", fecha: "2026-12-28", monto: 700, estado: "pendiente" };
+    const pagos = [
+      { ...tarjeta, detalle: { estadoDeCuenta: true, abonado: 300 } },
+      { ...tarjeta, id: "t2", detalle: { estadoDeCuenta: true, abonado: 0 } },
+      { ...tarjeta, id: "t3", detalle: { msi: 0, compras: 700 } },
+      { ...tarjeta, id: "t4", estado: "vencido", detalle: null },
+      { tipo: "fijo", id: "f", nombre: "Renta", fecha: "2026-12-14", monto: 500, estado: "vencido", conSiguiente: true, frecuencia: "mensual" },
+    ];
+    const html = pinta(Quincena.QuincenaDetalle, { sueldos: [sueldo({ pagos, apartado: 3300 })], consumo });
+    expect(html).toContain("Ya abonaste $300");
+  });
+
   it("si no alcanza dice cuanto falta, en positivo", () => {
     const html = pinta(Quincena.QuincenaCard, { sueldo: sueldo({ libre: -900, alDia: -150, apartado: 3300 }) });
     expect(html).toContain("Te faltan");

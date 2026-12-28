@@ -163,7 +163,7 @@ export function QuincenaCard({ sueldo: s, onAbrir }) {
 
 const FRECUENCIA = { semanal: "Cada semana", quincenal: "Cada quincena", mensual: "Cada mes" };
 
-function notaPago(c, s) {
+function notaPago(c, s, money) {
   if (c.conSiguiente && c.fecha < s.inicio) return { txt: "Vence antes de cobrar", ojo: true };
   if (c.estado === "vencido") return { txt: "Sin registrar. ¿Ya lo pagaste?", ojo: true };
   if (c.tipo !== "tarjeta") return { txt: FRECUENCIA[c.frecuencia] || "Pago fijo" };
@@ -178,7 +178,7 @@ function PagoRenglon({ c, s, onCambiarSueldo }) {
   const [abierto, setAbierto] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState("");
-  const nota = notaPago(c, s);
+  const nota = notaPago(c, s, money);
   const editable = c.tipo === "fijo" && !!onCambiarSueldo;
 
   const cambiar = async () => {
