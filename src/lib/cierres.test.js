@@ -14,8 +14,10 @@ const sobre = (over = {}) => ({
 });
 const gasto = (fecha, monto, sobre_id = "s1") => ({ fecha, monto, sobre_id });
 
-const run = ({ sobres, gastos, cierres = [] }) =>
-  calcularCierres({ sobres, gastos, cierresExistentes: cierres, weekStartOf, weekOf, hoy: HOY });
+// Con un sobre Ahorro por defecto; los casos sin el pasan sinAhorro
+const AHORRO = { id: "ah0", nombre: "Ahorro", es_ahorro: true, tipo_cierre: "acumula", aportacion_semanal: 0, saldo_acumulado: 0 };
+const run = ({ sobres, gastos, cierres = [], sinAhorro = false }) =>
+  calcularCierres({ sobres: sinAhorro || sobres.some((s) => s.es_ahorro) ? sobres : [...sobres, AHORRO], gastos, cierresExistentes: cierres, weekStartOf, weekOf, hoy: HOY });
 
 describe("que semanas se cierran", () => {
   it("cierra una semana pasada con gastos", () => {
@@ -122,6 +124,25 @@ describe("sobre tipo acumula", () => {
     // 200 + 500 - 600 = 100 → no hay rescate, conserva 100
     expect(r.nuevos[0].detalle[0].rescate).toBe(0);
     expect(r.saldosActualizados).toEqual([{ sobre_id: "s1", saldo_acumulado: 100 }]);
+  });
+});
+
+describe("sin sobre Ahorro", () => {
+  it("el deficit se queda en el sobre y se va pagando con sus aportaciones", () => {
+    const s = sobre({ tipo_cierre: "acumula" });
+    const r = run({ sobres: [s], sinAhorro: true, gastos: [gasto("2026-06-15", 2000), gasto("2026-06-22", 100)] });
+    // semana 1: 500-2000 = -1500; semana 2: -1500+500-100 = -1100
+    expect(r.nuevos[0].detalle[0].rescate).toBe(0);
+    expect(r.nuevos[1].detalle[0].saldo_inicio).toBe(-1500);
+    expect(r.saldosActualizados).toEqual([{ sobre_id: "s1", saldo_acumulado: -1100 }]);
+    expect(r.totalAhorrado).toBe(0);
+  });
+
+  it("un sobre tipo ahorro tampoco pierde su deficit, y no manda sobrantes a ningun lado", () => {
+    const r = run({ sobres: [sobre(), sobre({ id: "s2" })], sinAhorro: true, gastos: [gasto("2026-06-22", 700), gasto("2026-06-22", 100, "s2")] });
+    expect(r.saldosActualizados).toEqual([{ sobre_id: "s1", saldo_acumulado: -200 }]);
+    expect(r.nuevos[0].total_a_ahorro).toBe(0);
+    expect(r.ahorroActualizado).toBeNull();
   });
 });
 

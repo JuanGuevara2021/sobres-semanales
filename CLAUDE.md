@@ -48,6 +48,7 @@ Categorias default: casa, renta, diversion, salud, escuela, tarjetas. Se almacen
    - `acumula`: el saldo positivo se arrastra entre semanas.
    - **Rescate (v2.2)**: cualquier sobre (de ambos tipos) que cierre la semana en negativo es rescatado por el Ahorro: el deficit se descuenta del Ahorro y el sobre reinicia a 0. El saldo acumulado propio del sobre amortigua el deficit antes de pedir rescate.
    - Para ambos tipos: Disponible = `saldo_acumulado + aportacion_semanal - gastos_de_la_semana`.
+   - **Sin sobre Ahorro activo (2026-12-28)**: no hay rescate; el deficit se queda en el propio sobre como `saldo_acumulado` negativo y se paga con sus aportaciones siguientes.
 3. El sobre **Ahorro** es tipo `acumula`, con aportacion semanal propia; recibe sobrantes de sobres tipo `ahorro` y paga los rescates. **Puede quedar negativo**: significa "me debo a mi mismo" (gasto que el plan semanal no cubrio). La UI lo muestra como estado valido (tarjeta roja), no como error. Cada cierre guarda `sobrante` y `rescate` por sobre en el detalle.
 4. **Cierre automatico** de semanas pasadas con >=1 gasto; cada cierre es un **snapshot**.
    El cierre guarda presupuesto y gastado al momento; cambiar presupuestos despues no reescribe la historia.

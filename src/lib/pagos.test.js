@@ -148,6 +148,13 @@ describe("getTarjetaRecordatorios", () => {
     expect(run([tarjeta()], [{ fecha: "2026-06-03", nota: "Pago BBVA" }])).toHaveLength(1);
   });
 
+  it("con un abono parcial al estado de cuenta sigue avisando", () => {
+    const t = tarjeta({ dia_corte: 12, estado_monto: 5000, estado_vence: "2026-07-03" });
+    const abono = (monto) => ({ fecha: "2026-06-30", nota: "Pago BBVA", categoria: "tarjetas", medio_pago: "debito", monto });
+    expect(run([t], [abono(1000)])).toHaveLength(1);
+    expect(run([t], [abono(1000), abono(4000)])).toHaveLength(0);
+  });
+
   it("ignora tarjetas inactivas o sin dia de pago", () => {
     expect(run([tarjeta({ activo: false })])).toHaveLength(0);
     expect(run([tarjeta({ dia_pago: null })])).toHaveLength(0);

@@ -290,6 +290,16 @@ en negativo aunque el dinero alcanzara. Los pagos marcados `con_siguiente_sueldo
 
 **Reglas:**
 - Si la tarjeta tiene `estado_monto` para la fecha `estado_vence`, manda sobre el estimado.
+- Un abono no liquida la tarjeta (2026-12-28): se suman los pagos desde el corte y se sigue
+  apartando lo que falte del estado de cuenta (`saldoEstado`).
 - `inicia_el`: un pago fijo no se espera antes de esa fecha.
 - Un ingreso con fecha futura cuenta para lo libre, pero la pantalla avisa que aún no llega.
 - Ningún sueldo arrastra lo que sobre del anterior, y los préstamos por devolver no se apartan solos.
+
+## 2026-12-28 — Sin sobre Ahorro, el déficit se queda en su sobre
+
+**Decisión:** si la cuenta no tiene un sobre Ahorro activo, un sobre que cierra en negativo
+conserva ese saldo negativo en vez de reiniciar a 0.
+
+**Por qué:** el rescate reiniciaba el sobre aunque no hubiera Ahorro que pagara; el gasto de más
+desaparecía y el sobre amanecía completo. Con sobre Ahorro la regla v2.2 no cambia.

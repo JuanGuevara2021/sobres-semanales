@@ -1,5 +1,5 @@
 import { toStr, fromStr, addDays } from "./config";
-import { calcEstimadoTarjeta } from "./pagos";
+import { calcEstimadoTarjeta, saldoEstado } from "./pagos";
 
 /* ============================================================
    Logica pura de la QUINCENA (sin Supabase; `hoy` inyectable)
@@ -142,13 +142,15 @@ export function compromisosQuincena({ pagos = [], tarjetas = [], msi = [], gasto
       const gasto = gastos.find((g) =>
         mismoMes(g.fecha, f) && g.categoria === "tarjetas" && g.medio_pago !== "credito" &&
         (g.tarjeta_id ? g.tarjeta_id === t.id : g.nota === notaPago));
+      const estado = t.estado_vence === toStr(f) ? saldoEstado(t, gastos) : null;
+      const pagado = estado ? estado.falta === 0 : !!gasto;
       let monto = 0;
       let detalle = null;
-      if (gasto) {
+      if (estado) { // el estado de cuenta manda: un abono solo baja lo que falta
+        monto = pagado ? estado.pagado : estado.falta;
+        detalle = { estadoDeCuenta: true, abonado: pagado ? 0 : estado.pagado };
+      } else if (gasto) {
         monto = num(gasto.monto);
-      } else if (t.estado_vence === toStr(f) && t.estado_monto != null) {
-        monto = num(t.estado_monto); // el estado de cuenta manda sobre el estimado
-        detalle = { estadoDeCuenta: true };
       } else {
         const msiMes = calcEstimadoTarjeta(t, gastos, msi, pagos, false, f).total;
         let compras = 0;
@@ -168,7 +170,7 @@ export function compromisosQuincena({ pagos = [], tarjetas = [], msi = [], gasto
       lista.push({
         tipo: "tarjeta", id: t.id, nombre: notaPago, categoria: "tarjetas",
         aCredito: false, viaSobre: false, fecha: toStr(f), monto, detalle,
-        estado: estadoDe(!!gasto, f, h),
+        estado: estadoDe(pagado, f, h),
       });
     }
   }

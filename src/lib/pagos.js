@@ -59,6 +59,29 @@ export function calcEstimadoTarjeta(tarjeta, gastos, msiList, pagosRec, pagoEste
   return { msi: msiMensual, numMSI, total: msiMensual };
 }
 
+/* Cuanto va pagado y cuanto falta del estado de cuenta capturado en la tarjeta.
+   Suma TODOS los pagos desde el corte: un abono no liquida la tarjeta, y el
+   pago puede hacerse en un mes distinto al del vencimiento (31 dic / 4 ene).
+   null si la tarjeta no tiene estado de cuenta. */
+export function saldoEstado(tarjeta, gastos) {
+  if (tarjeta.estado_monto == null || !tarjeta.estado_vence) return null;
+  const vence = fromStr(tarjeta.estado_vence);
+  const corteDelMes = (mes) => {
+    const ultimo = new Date(vence.getFullYear(), mes + 1, 0).getDate();
+    return new Date(vence.getFullYear(), mes, Math.min(tarjeta.dia_corte || 1, ultimo));
+  };
+  const m = vence.getMonth();
+  const mesCorte = corteDelMes(m) <= vence ? m : m - 1;
+  const corte = toStr(corteDelMes(mesCorte));
+  const siguienteCorte = toStr(corteDelMes(mesCorte + 1));
+  const pagado = gastos
+    .filter((g) => g.categoria === "tarjetas" && g.medio_pago !== "credito" && g.fecha > corte && g.fecha <= siguienteCorte &&
+      (g.tarjeta_id ? g.tarjeta_id === tarjeta.id : g.nota === `Pago ${tarjeta.nombre}`))
+    .reduce((a, g) => a + Number(g.monto), 0);
+  const falta = Number(tarjeta.estado_monto) - pagado;
+  return { pagado, falta: falta < 1 ? 0 : falta }; // el formulario redondea a pesos
+}
+
 export function getTarjetaRecordatorios(tarjetas, pagosRec, gastos, hoy = new Date()) {
   const diaHoy = hoy.getDate();
   const mesHoy = hoy.getMonth();
@@ -67,6 +90,10 @@ export function getTarjetaRecordatorios(tarjetas, pagosRec, gastos, hoy = new Da
     if (!t.activo || !t.dia_pago) return false;
     const diff = t.dia_pago - diaHoy;
     if (diff < -2 || diff > 3) return false;
+    if (t.estado_vence === toStr(new Date(anioHoy, mesHoy, t.dia_pago))) {
+      const estado = saldoEstado(t, gastos);
+      if (estado) return estado.falta > 0;
+    }
     const notaPago = `Pago ${t.nombre}`;
     return !gastos.some((g) => g.nota === notaPago && fromStr(g.fecha).getMonth() === mesHoy && fromStr(g.fecha).getFullYear() === anioHoy);
   });

@@ -4,7 +4,7 @@ import { CuentaProvider, useCuenta } from "./contexts/CuentaContext";
 import { supabase } from "./lib/supabase";
 import { toStr, fromStr, addDays, MESES, DIAS, DIAS_INICIO_OPTIONS, COLORES_CATEGORIA } from "./lib/config";
 import { calcularCierres } from "./lib/cierres";
-import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI, evolucionMSI } from "./lib/pagos";
+import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, saldoEstado, calcMSI, evolucionMSI } from "./lib/pagos";
 import { logEvento } from "./lib/eventos";
 import { calcularQuincena, historialQuincenas, sueldosQuincena, consumoPorCategoria, deudaPrestamos } from "./lib/quincena";
 import { leerQuincenaLocal, cargarQuincenaCfg, guardarQuincenaCfg, invitacionOculta, ocultarInvitacion } from "./lib/quincenaConfig";
@@ -175,7 +175,7 @@ function SobreCard({ sobre, gastado }) {
         </div>
         <div className="mt-2 num text-xl font-semibold" style={{ color: colorVar }}>{money(disponible)}</div>
         <div className="text-xs" style={{ color: "var(--ink-soft)" }}>
-          de {money(presup)}/sem{disponible < 0 ? " · te pasaste" : ""}{sobre.tipo_cierre === "acumula" ? " · acumula" : ""}
+          de {money(presup)}/sem{disponible < 0 ? (Number(sobre.saldo_acumulado) < 0 ? " · debes de antes" : " · te pasaste") : ""}{sobre.tipo_cierre === "acumula" ? " · acumula" : ""}
         </div>
         <div className="mt-2 h-1.5 rounded-full overflow-hidden" style={{ background: "var(--line)" }}>
           <div className="h-full rounded-full" style={{ width: `${Math.max(0, pct) * 100}%`, background: colorVar, transition: "width .3s" }} />
@@ -511,23 +511,25 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
       {/* Recordatorios de tarjetas */}
       {tarjetasProximas.map((t) => {
         const est = calcEstimadoTarjeta(t, gastos, msi, pagos);
+        const hoyMes = toStr(new Date()).slice(0, 7);
+        const falta = t.estado_vence?.slice(0, 7) === hoyMes ? saldoEstado(t, gastos)?.falta || 0 : 0;
         return (
-          <div key={t.id} className="rounded-xl px-3 py-2.5 mb-2 flex items-center gap-2" style={{ background: "#FEF3C7", border: "1px solid #FDE68A" }}>
+          <div key={t.id} className="rounded-xl px-3 py-2.5 mb-2 flex items-center gap-2" style={{ background: "color-mix(in srgb, var(--amber) 14%, var(--card))", border: "1px solid color-mix(in srgb, var(--amber) 45%, var(--card))" }}>
             <span className="text-lg">💳</span>
             <div className="flex-1 min-w-0">
               <div className="text-sm font-semibold" style={{ color: "var(--ink)" }}>Pago {t.nombre}</div>
               <div className="text-xs" style={{ color: "var(--ink-soft)" }}>
-                Dia {t.dia_pago}{est && est.total > 0 ? ` · MSI: ${money(est.total)}` : ""}
+                Dia {t.dia_pago}{falta > 0 ? ` · Faltan ${money(falta)}` : est && est.total > 0 ? ` · MSI: ${money(est.total)}` : ""}
               </div>
             </div>
-            <button onClick={() => onPagarTarjeta(t, est)} className="text-xs font-bold px-2.5 py-1.5 rounded-lg" style={{ background: "var(--green)", color: "#fff" }}>Ya pague</button>
+            <button onClick={() => onPagarTarjeta(t, falta > 0 ? { total: falta } : est)} className="text-xs font-bold px-2.5 py-1.5 rounded-lg" style={{ background: "var(--green)", color: "#fff" }}>Ya pague</button>
           </div>
         );
       })}
 
       {/* Recordatorios de pagos regulares */}
       {pagosProximos.map((p) => (
-        <div key={p.id} className="rounded-xl px-3 py-2.5 mb-2 flex items-center gap-2" style={{ background: "#FFF7ED", border: "1px solid #FED7AA" }}>
+        <div key={p.id} className="rounded-xl px-3 py-2.5 mb-2 flex items-center gap-2" style={{ background: "color-mix(in srgb, var(--amber) 14%, var(--card))", border: "1px solid color-mix(in srgb, var(--amber) 45%, var(--card))" }}>
           <span className="text-lg">🔔</span>
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold" style={{ color: "var(--ink)" }}>{p.nombre}</div>
@@ -540,12 +542,12 @@ function TabSemana({ sobres, gastos, cierres, pagos, tarjetas, msi, presupSemana
         </div>
       ))}
 
-      {cierre && (Number(cierre.total_a_ahorro) >= 0 ? (
-        <div className="rounded-xl px-3 py-2 mb-3 text-sm font-semibold" style={{ background: "#E7F3EC", color: "var(--green)" }}>
+      {cierre && Number(cierre.total_a_ahorro) !== 0 && (Number(cierre.total_a_ahorro) > 0 ? (
+        <div className="rounded-xl px-3 py-2 mb-3 text-sm font-semibold" style={{ background: "color-mix(in srgb, var(--green) 14%, var(--card))", color: "var(--green)" }}>
           💰 {money(cierre.total_a_ahorro)} pasaron al Ahorro al cerrar
         </div>
       ) : (
-        <div className="rounded-xl px-3 py-2 mb-3 text-sm font-semibold" style={{ background: "#FDECEA", color: "var(--red)" }}>
+        <div className="rounded-xl px-3 py-2 mb-3 text-sm font-semibold" style={{ background: "color-mix(in srgb, var(--red) 14%, var(--card))", color: "var(--red)" }}>
           🐷 El Ahorro rescató {money(-Number(cierre.total_a_ahorro))} de sobres en negativo al cerrar
         </div>
       ))}
@@ -767,7 +769,7 @@ function TabSobres({ sobres, gastos, cierres, presupSemanal, onSaveSobre, onDele
       </button>
 
       <h2 className="text-base font-bold mb-3" style={{ color: "var(--ink)" }}>Mis sobres</h2>
-      {msg && editing === null && <div className="text-xs mb-2 rounded-xl px-3 py-2" style={{ background: "#FBEAE5", color: "var(--red)" }}>{msg}</div>}
+      {msg && editing === null && <div className="text-xs mb-2 rounded-xl px-3 py-2" style={{ background: "color-mix(in srgb, var(--red) 14%, var(--card))", color: "var(--red)" }}>{msg}</div>}
 
       {gastables.map((s) => editing === s.id ? <div key={s.id}>{formRow}</div> : (
         <div key={s.id} className="flex items-center gap-2 rounded-xl px-3 py-2.5 mb-2" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
@@ -790,7 +792,7 @@ function TabSobres({ sobres, gastos, cierres, presupSemanal, onSaveSobre, onDele
         <button onClick={startNew} className="w-full rounded-xl py-2.5 text-sm font-bold mt-1" style={{ background: "color-mix(in srgb, var(--green) 10%, transparent)", color: "var(--green)", borderRadius: "20px" }}>+ Agregar sobre</button>
       )}
       <p className="text-xs mt-4 mb-6 leading-relaxed" style={{ color: "var(--ink-soft)" }}>
-        🐷 El sobre Ahorro recibe lo que sobra de los sobres tipo "ahorro" y rescata a cualquier sobre que cierre en negativo. Puede quedar en rojo: significa que te debes a ti mismo. Los tipo "acumula" conservan su saldo positivo.
+        🐷 El sobre Ahorro recibe lo que sobra de los sobres tipo "ahorro" y rescata a cualquier sobre que cierre en negativo. Puede quedar en rojo: significa que te debes a ti mismo. Los tipo "acumula" conservan su saldo positivo. Si no tienes sobre Ahorro, lo que te pases se queda en rojo en su propio sobre hasta que se cubra.
       </p>
 
       {/* Seccion Ahorro */}
@@ -2425,7 +2427,7 @@ function AppMain() {
           </div>
         </header>
 
-        {err && <div className="text-xs rounded-xl px-3 py-2 mb-3" style={{ background: "#FBEAE5", color: "var(--red)" }}>{err}</div>}
+        {err && <div className="text-xs rounded-xl px-3 py-2 mb-3" style={{ background: "color-mix(in srgb, var(--red) 14%, var(--card))", color: "var(--red)" }}>{err}</div>}
 
         {esPublica && pilar === 1 && tab === "semana" && (
           <GuiaPilar1 gastosCount={gastos.length} onAvanzar={avanzarManual} />

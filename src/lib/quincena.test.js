@@ -233,6 +233,23 @@ describe("sueldosQuincena", () => {
     expect(sig.pagos.map((p) => p.nombre)).toEqual(["Renta", "Pago Tarjeta B", "Clases"]);
   });
 
+  it("un abono no liquida la tarjeta: se sigue apartando lo que falta", () => {
+    const abono = gasto({ fecha: "2026-12-27", monto: 2500, medio_pago: "debito", categoria: "tarjetas", nota: "Pago Tarjeta A" });
+    const [ahora] = sueldosQuincena({ ...CASO, gastos: [...CASO.gastos, abono] });
+    expect(ahora.apartado).toBeCloseTo(7500, 6);
+    expect(ahora.libre).toBeCloseTo(2300, 6); // abonar no cambia lo libre
+    const resto = gasto({ fecha: "2026-12-28", monto: 7500, medio_pago: "debito", categoria: "tarjetas", nota: "otro texto", tarjeta_id: "ax" });
+    const [liquidada] = sueldosQuincena({ ...CASO, gastos: [...CASO.gastos, abono, resto], hoy: new Date(2026, 11, 28) });
+    expect(liquidada.apartado).toBe(0);
+    expect(liquidada.libre).toBeCloseTo(2300, 6);
+  });
+
+  it("pagar en diciembre la tarjeta que vence en enero la quita del siguiente sueldo", () => {
+    const pagoB = gasto({ fecha: "2026-12-26", monto: 8000, medio_pago: "debito", categoria: "tarjetas", nota: "Pago Tarjeta B" });
+    const [, sig] = sueldosQuincena({ ...CASO, gastos: [...CASO.gastos, pagoB] });
+    expect(sig.pagos.map((p) => p.nombre)).toEqual(["Renta", "Clases"]);
+  });
+
   it("el prestamo por llegar cubre la tarjeta y no cuenta como dinero en mano", () => {
     const [ahora] = sueldosQuincena(CASO);
     expect(ahora.enMano).toBeCloseTo(2300, 6);

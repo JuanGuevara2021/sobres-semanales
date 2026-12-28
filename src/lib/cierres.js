@@ -11,6 +11,9 @@ import { toStr } from "./config";
      es rescatado por el Ahorro: el deficit se descuenta del Ahorro y el sobre
      reinicia a 0. El Ahorro SI puede quedar negativo — significa "me debo a
      mi mismo": dinero gastado que el plan semanal no cubrio.
+   - SIN sobre Ahorro activo (2026-12-28) no hay quien rescate: el deficit se
+     queda en el propio sobre como saldo negativo y se paga con sus
+     aportaciones siguientes. Antes se borraba, como si no se hubiera gastado.
    - El sobre Ahorro recibe su aportacion por semana cerrada + sobrantes,
      menos rescates y menos sus propios gastos.
    ============================================================ */
@@ -20,6 +23,7 @@ export function calcularCierres({ sobres, gastos, cierresExistentes, weekStartOf
   const semanasConGastos = [...new Set(gastos.map((g) => weekOf(g.fecha)))]
     .filter((ws) => ws < todayWS)
     .sort();
+  const hayAhorro = sobres.some((s) => s.es_ahorro);
   const yaCerradas = new Set(cierresExistentes.map((c) => c.semana));
 
   // Saldo corriente por sobre (arranca del valor en BD)
@@ -37,7 +41,9 @@ export function calcularCierres({ sobres, gastos, cierresExistentes, weekStartOf
         const neto = saldoR[s.id] + Number(s.aportacion_semanal) - gastado;
         let sobrante = 0;
         let rescate = 0;
-        if (neto < 0) {
+        if (neto < 0 && !hayAhorro) {
+          saldoR[s.id] = neto;      // nadie lo rescata: lo sigue debiendo el sobre
+        } else if (neto < 0) {
           rescate = -neto;          // el Ahorro paga el deficit
           saldoR[s.id] = 0;
         } else if (s.tipo_cierre === "ahorro") {
@@ -48,7 +54,7 @@ export function calcularCierres({ sobres, gastos, cierresExistentes, weekStartOf
         }
         return { sobre_id: s.id, nombre: s.nombre, emoji: s.emoji, aportacion: Number(s.aportacion_semanal), gastado, sobrante, rescate, tipo_cierre: s.tipo_cierre, saldo_inicio: saldoInicio };
       });
-    const totalAAhorro = detalle.reduce((a, x) => a + x.sobrante - x.rescate, 0);
+    const totalAAhorro = !hayAhorro ? 0 : detalle.reduce((a, x) => a + x.sobrante - x.rescate, 0);
     nuevos.push({ semana: ws, detalle, total_a_ahorro: totalAAhorro });
   }
 

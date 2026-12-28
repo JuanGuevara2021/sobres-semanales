@@ -167,6 +167,7 @@ function notaPago(c, s) {
   if (c.conSiguiente && c.fecha < s.inicio) return { txt: "Vence antes de cobrar", ojo: true };
   if (c.estado === "vencido") return { txt: "Sin registrar. ¿Ya lo pagaste?", ojo: true };
   if (c.tipo !== "tarjeta") return { txt: FRECUENCIA[c.frecuencia] || "Pago fijo" };
+  if (c.detalle?.abonado > 0) return { txt: `Ya abonaste ${money(c.detalle.abonado)}; esto es lo que falta` };
   if (c.detalle?.estadoDeCuenta) return { txt: "Según tu estado de cuenta" };
   return { txt: c.monto > 0 ? "Estimado con lo que llevas registrado" : "Sin compras registradas para este corte" };
 }
