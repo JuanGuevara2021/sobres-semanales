@@ -534,3 +534,13 @@ describe("calcularQuincena · ingresos", () => {
     expect(q.salidas.total).toBeLessThan(q.gastoTotal);
   });
 });
+
+describe("renta en febrero", () => {
+  it("la renta del 29 le toca al sueldo del 28 de febrero, no al del 15 de marzo", () => {
+    const renta = { id: "r", nombre: "Renta", activo: true, frecuencia: "mensual", dia_pago: 29, monto_estimado: 100, medio_pago: "transferencia", categoria: "renta", con_siguiente_sueldo: true };
+    const r = sueldosQuincena({ sueldo: 1000, dia1: 15, dia2: 30, pagos: [renta], weekOf: (f) => f, hoy: new Date(2027, 0, 30), cuantos: 5 });
+    expect(r.map((x) => [x.inicio, x.apartado])).toEqual([
+      ["2027-01-30", 100], ["2027-02-15", 0], ["2027-02-28", 100], ["2027-03-15", 0], ["2027-03-30", 100],
+    ]);
+  });
+});

@@ -82,8 +82,11 @@ export function compromisosQuincena({ pagos = [], tarjetas = [], msi = [], gasto
     };
     const agregar = (fecha, gasto) => {
       if (p.inicia_el && toStr(fecha) < p.inicia_el) return; // aun no empieza
+      /* En febrero el 29 y el 30 caen el mismo dia: el sueldo que "llega despues"
+         es justo el de ese dia, no el del 15 de marzo */
+      const yaCobro = toStr(fecha) === inicio && fecha.getDate() < p.dia_pago;
       lista.push({
-        ...base, fecha: toStr(fecha), conSiguiente: !!p.con_siguiente_sueldo,
+        ...base, fecha: toStr(fecha), conSiguiente: !!p.con_siguiente_sueldo && !yaCobro,
         monto: gasto ? num(gasto.monto) : num(p.monto_estimado),
         estado: estadoDe(!!gasto, fecha, h),
       });
