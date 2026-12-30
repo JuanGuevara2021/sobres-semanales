@@ -145,6 +145,43 @@ export function getTarjetaRecordatorios(tarjetas, gastos, hoy = new Date()) {
   });
 }
 
+/* ---------- que tarjeta usar ---------- */
+/* Fecha en que se paga una compra hecha en `fecha`: el primer dia de pago
+   despues del corte que la incluye. */
+export function pagoDeCompra(t, fecha) {
+  let corte = fechaDia(fecha.getFullYear(), fecha.getMonth(), t.dia_corte);
+  if (soloDia(fecha) > corte) corte = fechaDia(fecha.getFullYear(), fecha.getMonth() + 1, t.dia_corte);
+  const mismoMes = fechaDia(corte.getFullYear(), corte.getMonth(), t.dia_pago);
+  return mismoMes > corte ? mismoMes : fechaDia(corte.getFullYear(), corte.getMonth() + 1, t.dia_pago);
+}
+
+/* La tarjeta que mas tarda en cobrar lo que se compra en `hoy`, entre las que
+   tienen tope (`tope_uso`; sin tope no entra a la rotacion). El periodo son los
+   dias seguidos en que conviene la misma tarjeta con la misma fecha de pago. */
+export function tarjetaParaUsar(tarjetas = [], gastos = [], hoy = new Date()) {
+  const rotan = tarjetas.filter((t) => t.activo && t.dia_corte && t.dia_pago && Number(t.tope_uso) > 0);
+  if (!rotan.length) return null;
+  const mejor = (d) => rotan
+    .map((t) => ({ tarjeta: t, pago: pagoDeCompra(t, d) }))
+    .reduce((a, b) => (b.pago > a.pago ? b : a));
+  const actual = mejor(hoy);
+  const igual = (d) => { const x = mejor(d); return x.tarjeta.id === actual.tarjeta.id && toStr(x.pago) === toStr(actual.pago); };
+  let inicio = soloDia(hoy);
+  let fin = inicio;
+  while (igual(addDays(inicio, -1))) inicio = addDays(inicio, -1);
+  while (igual(addDays(fin, 1))) fin = addDays(fin, 1);
+  const desde = toStr(inicio);
+  const hasta = toStr(fin);
+  const usado = gastos
+    .filter((g) => g.medio_pago === "credito" && g.tarjeta_id === actual.tarjeta.id && g.fecha >= desde && g.fecha <= hasta)
+    .reduce((a, g) => a + Number(g.monto), 0);
+  const cambio = addDays(fin, 1);
+  return {
+    tarjeta: actual.tarjeta, pago: toStr(actual.pago), inicio: desde, fin: hasta,
+    usado, tope: Number(actual.tarjeta.tope_uso), siguiente: mejor(cambio).tarjeta, cambio: toStr(cambio),
+  };
+}
+
 /* ---------- MSI ---------- */
 /* Cuanto vas a pagar de mensualidades cada mes, de aqui hasta que se acabe
    el ultimo plan. Responde "cuando me libero" — que no se ve en ninguna

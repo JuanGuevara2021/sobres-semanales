@@ -89,7 +89,8 @@ sobres     { id, cuenta_id, nombre, emoji, aportacion_semanal,
              saldo_acumulado, activo }
 
 tarjetas   { id, cuenta_id, nombre, banco, ultimos4,
-             dia_corte, dia_pago, activo }
+             dia_corte, dia_pago, estado_monto NULL, estado_vence NULL,
+             tope_uso NULL (con tope entra a "Hoy usa ...", ver tarjetaParaUsar), activo }
 
 gastos     { id, cuenta_id, sobre_id NULL, usuario_id,
              fecha, monto, medio_pago,

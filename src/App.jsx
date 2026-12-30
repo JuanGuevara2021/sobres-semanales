@@ -4,7 +4,7 @@ import { CuentaProvider, useCuenta } from "./contexts/CuentaContext";
 import { supabase } from "./lib/supabase";
 import { toStr, fromStr, addDays, fechaDia, MESES, DIAS, DIAS_INICIO_OPTIONS, COLORES_CATEGORIA } from "./lib/config";
 import { calcularCierres, ajustarUltimoCierre } from "./lib/cierres";
-import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, pagoTarjeta, calcMSI, evolucionMSI } from "./lib/pagos";
+import { getPagosProximos, calcEstimadoTarjeta, getTarjetaRecordatorios, pagoTarjeta, tarjetaParaUsar, calcMSI, evolucionMSI } from "./lib/pagos";
 import { logEvento } from "./lib/eventos";
 import { calcularQuincena, historialQuincenas, sueldosQuincena, consumoPorCategoria, deudaPrestamos } from "./lib/quincena";
 import { leerQuincenaLocal, cargarQuincenaCfg, guardarQuincenaCfg, invitacionOculta, ocultarInvitacion } from "./lib/quincenaConfig";
@@ -206,6 +206,32 @@ function SobreCard({ sobre, gastado }) {
   );
 }
 
+/* ---------- Que tarjeta conviene hoy y cuanto llevas de su tope ---------- */
+function TarjetaDeHoy({ uso }) {
+  const { money } = useCuenta();
+  const corto = (f) => { const d = fromStr(f); return `${d.getDate()} ${MESES[d.getMonth()]}`; };
+  const { tarjeta, usado, tope, fin, pago, siguiente, cambio } = uso;
+  const pasado = usado > tope;
+  const color = pasado ? "var(--red)" : usado > tope * 0.8 ? "var(--amber)" : "var(--green)";
+  return (
+    <div className="rounded-2xl px-4 py-3 mb-3" style={{ background: "var(--card)", border: "1px solid var(--line)" }}>
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="text-sm font-bold" style={{ color: "var(--ink)" }}>💳 Hoy usa {tarjeta.nombre}</div>
+        <div className="num text-sm font-bold shrink-0" style={{ color }}>
+          {pasado ? `Te pasaste ${money(Math.round(usado - tope))}` : `Quedan ${money(Math.round(tope - usado))}`}
+        </div>
+      </div>
+      <div className="rounded-full overflow-hidden my-2" style={{ height: 6, background: "var(--line)" }}>
+        <div style={{ width: `${Math.min(100, (usado / tope) * 100)}%`, height: "100%", background: color }} />
+      </div>
+      <div className="text-xs leading-relaxed" style={{ color: "var(--ink-soft)" }}>
+        Llevas {money(Math.round(usado))} de {money(tope)} hasta el {corto(fin)}. Se paga el {corto(pago)}.
+        {siguiente.id !== tarjeta.id && ` Desde el ${corto(cambio)}, usa ${siguiente.nombre}.`}
+      </div>
+    </div>
+  );
+}
+
 function GastoForm({ sobres, tarjetas, viewedWS, isCurrent, onAdd, onEdit, onClose, prefill, editingId }) {
   const { money, fmtDia, categorias, catLabel, catColor } = useCuenta();
   const isEdit = !!editingId;
@@ -216,7 +242,7 @@ function GastoForm({ sobres, tarjetas, viewedWS, isCurrent, onAdd, onEdit, onClo
   const [sobreId, setSobreId] = useState(prefill?.fuera ? "" : prefill?.sobre_id || (isEdit ? "" : gastables[0]?.id || ""));
   const [fueraDeSobres, setFueraDeSobres] = useState(prefill?.fuera || (isEdit && !prefill?.sobre_id));
   const [medio, setMedio] = useState(prefill?.medio_pago || "efectivo");
-  const [tarjetaId, setTarjetaId] = useState(prefill?.tarjeta_id || "");
+  const [tarjetaElegida, setTarjetaId] = useState(prefill?.tarjeta_id || "");
   const [categoria, setCategoria] = useState(prefill?.categoria || (gastables[0] ? catDef(gastables[0]) : categorias[0]?.nombre || "casa"));
   // si el usuario ya eligio categoria a mano, cambiar de sobre no se la pisa
   const [catManual, setCatManual] = useState(false);
@@ -232,6 +258,9 @@ function GastoForm({ sobres, tarjetas, viewedWS, isCurrent, onAdd, onEdit, onClo
   const tarjetasActivas = (tarjetas || []).filter((t) => t.activo);
   // un pago de tarjeta tambien la lleva, aunque salga de debito
   const llevaTarjeta = medio === "credito" || categoria === "tarjetas";
+  // a credito y sin elegir, se propone la que conviene en la fecha del gasto
+  const sugerida = medio === "credito" && !isEdit ? tarjetaParaUsar(tarjetas, [], fromStr(fecha))?.tarjeta.id : null;
+  const tarjetaId = tarjetaElegida || sugerida || "";
 
   // distingue "abrio y abandono" de "abrio y guardo" en el embudo de activacion
   const cerrarSinGuardar = () => { if (!isEdit) logEvento("form_gasto_cerrado_sin_guardar"); onClose(); };
@@ -313,7 +342,7 @@ function GastoForm({ sobres, tarjetas, viewedWS, isCurrent, onAdd, onEdit, onClo
               {tarjetasActivas.map((t) => (
                 <button key={t.id} onClick={() => setTarjetaId(tarjetaId === t.id && medio !== "credito" ? "" : t.id)} className="chip"
                   style={tarjetaId === t.id ? { background: "var(--red)", color: "#fff", borderColor: "var(--red)" } : {}}>
-                  💳 {t.nombre}
+                  💳 {t.nombre}{t.id === sugerida ? " · conviene" : ""}
                 </button>
               ))}
             </div>
@@ -455,6 +484,7 @@ function TabSemana({ sobres, sobresTodos, gastos, cierres, pagos, tarjetas, msi,
   const tarjetaDe = (id) => (tarjetas || []).find((t) => t.id === id);
   const pagosProximos = isCurrent ? getPagosProximos(pagos, gastos, weekStartOf, weekOf) : [];
   const tarjetasProximas = isCurrent ? getTarjetaRecordatorios(tarjetas || [], gastos) : [];
+  const usoTarjeta = isCurrent ? tarjetaParaUsar(tarjetas || [], gastos) : null;
 
   return (
     <div>
@@ -531,6 +561,7 @@ function TabSemana({ sobres, sobresTodos, gastos, cierres, pagos, tarjetas, msi,
       </div>
 
       {isCurrent && quincenaSlot}
+      {usoTarjeta && <TarjetaDeHoy uso={usoTarjeta} />}
 
       {/* Recordatorios de tarjetas */}
       {tarjetasProximas.map((t) => {
@@ -1009,7 +1040,7 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
 
   const [editTarjeta, setEditTarjeta] = useState(null);
   const [tNombre, setTNombre] = useState(""); const [tBanco, setTBanco] = useState("");
-  const [tUltimos4, setTUltimos4] = useState(""); const [tDiaCorte, setTDiaCorte] = useState("");
+  const [tUltimos4, setTUltimos4] = useState(""); const [tDiaCorte, setTDiaCorte] = useState(""); const [tTope, setTTope] = useState("");
   const [tDiaPago, setTDiaPago] = useState(""); const [tMsg, setTMsg] = useState("");
 
   const gastables = sobres.filter((s) => !s.es_ahorro);
@@ -1054,16 +1085,19 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
     try { await onSavePago({ id: editing === "nuevo" ? undefined : editing, nombre: nombre.trim(), monto_estimado: m, dia_pago: diaPago !== "" ? parseInt(diaPago) : null, dia_pago_2: frecuencia === "quincenal" && diaPago2 ? parseInt(diaPago2) : null, frecuencia, medio_pago: medio, tarjeta_id: llevaTarjeta && pagoTarjetaId ? pagoTarjetaId : null, destino_sobre_id: sobreId || null, categoria, activo: true }); setEditing(null); }
     catch (err) { setMsg(err.message || "Error al guardar."); }
   };
-  const startEditTarjeta = (t) => { setEditTarjeta(t.id); setTNombre(t.nombre); setTBanco(t.banco || ""); setTUltimos4(t.ultimos4 || ""); setTDiaCorte(t.dia_corte != null ? String(t.dia_corte) : ""); setTDiaPago(t.dia_pago != null ? String(t.dia_pago) : ""); setTMsg(""); };
-  const startNewTarjeta = () => { setEditTarjeta("nuevo"); setTNombre(""); setTBanco(""); setTUltimos4(""); setTDiaCorte(""); setTDiaPago(""); setTMsg(""); };
+  const startEditTarjeta = (t) => { setEditTarjeta(t.id); setTNombre(t.nombre); setTBanco(t.banco || ""); setTUltimos4(t.ultimos4 || ""); setTDiaCorte(t.dia_corte != null ? String(t.dia_corte) : ""); setTDiaPago(t.dia_pago != null ? String(t.dia_pago) : ""); setTTope(t.tope_uso != null ? String(t.tope_uso) : ""); setTMsg(""); };
+  const startNewTarjeta = () => { setEditTarjeta("nuevo"); setTNombre(""); setTBanco(""); setTUltimos4(""); setTDiaCorte(""); setTDiaPago(""); setTTope(""); setTMsg(""); };
   const saveTarjeta = async () => {
     if (!tNombre.trim()) return setTMsg("Ponle nombre.");
     if ([tDiaCorte, tDiaPago].some((d) => d !== "" && !(parseInt(d) >= 1 && parseInt(d) <= 31))) return setTMsg("Los dias van del 1 al 31.");
+    const tope = parseFloat(tTope) || 0;
+    if (tope < 0) return setTMsg("El tope no puede ser negativo.");
+    if (tope > 0 && (!tDiaCorte || !tDiaPago)) return setTMsg("Para sugerirte esta tarjeta faltan su dia de corte y de pago.");
     try {
       await onSaveTarjeta({
         id: editTarjeta === "nuevo" ? undefined : editTarjeta,
         nombre: tNombre.trim(), banco: tBanco.trim() || null, ultimos4: tUltimos4.trim() || null,
-        dia_corte: tDiaCorte ? parseInt(tDiaCorte) : null, dia_pago: tDiaPago ? parseInt(tDiaPago) : null, activo: true,
+        dia_corte: tDiaCorte ? parseInt(tDiaCorte) : null, dia_pago: tDiaPago ? parseInt(tDiaPago) : null, tope_uso: tope || null, activo: true,
       });
       setEditTarjeta(null);
     } catch (err) { setTMsg(err.message || "Error al guardar."); }
@@ -1274,6 +1308,11 @@ function TabPagos({ pagos, sobres, msi, tarjetas, gastos, onSavePago, onDeletePa
                 className="w-full num rounded-xl px-3 py-2 text-sm outline-none" style={{ border: "1px solid var(--line)", background: "var(--paper)", color: "var(--ink)" }} />
             </div>
           </div>
+
+          <label className="block text-xs font-semibold mb-1" style={{ color: "var(--ink-soft)" }}>Tope por periodo (opcional)</label>
+          <input type="number" inputMode="decimal" placeholder="Sin tope" value={tTope} onChange={(e) => setTTope(e.target.value)}
+            className="w-full num rounded-xl px-3 py-2 text-sm outline-none" style={{ border: "1px solid var(--line)", background: "var(--paper)", color: "var(--ink)" }} />
+          <p className="text-xs mt-1 mb-3" style={{ color: "var(--ink-soft)" }}>Con tope, la app te dice cuándo conviene usarla y cuánto llevas. Vacío, no la sugiere.</p>
 
           {tMsg && <div className="text-xs mb-2" style={{ color: "var(--red)" }}>{tMsg}</div>}
           <div className="flex gap-2">

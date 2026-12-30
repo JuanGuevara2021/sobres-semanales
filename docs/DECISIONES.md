@@ -319,3 +319,12 @@ desaparecía y el sobre amanecía completo. Con sobre Ahorro la regla v2.2 no ca
 - **Quitar un sobre lo archiva**, aunque tenga gastos; estos conservan su nombre.
 - El presupuesto semanal es siempre la suma de los sobres; `cuentas.presupuesto_semanal` ya no se usa.
 - `npm test` corre ESLint antes: atrapa variables inexistentes, que Vite compila sin avisar.
+
+## 2026-12-30 — Qué tarjeta usar hoy
+
+**Decisión:** Semana muestra la tarjeta que más tarda en cobrar lo que se compre hoy y cuánto se
+lleva de su tope (`tarjetaParaUsar`). Al registrar un gasto a crédito, esa tarjeta sale elegida.
+
+**Reglas:** solo participan las tarjetas con `tope_uso`. El periodo son los días seguidos en que
+conviene la misma tarjeta con la misma fecha de pago; el cambio sale de los días de corte, no se
+captura a mano. El tope es por periodo, no por mes, y pasarse solo avisa.

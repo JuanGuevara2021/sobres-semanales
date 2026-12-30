@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getPagosProximos, getCicloActual, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI, evolucionMSI, gastoDePago } from "./pagos";
+import { getPagosProximos, getCicloActual, calcEstimadoTarjeta, getTarjetaRecordatorios, calcMSI, evolucionMSI, gastoDePago, pagoDeCompra, tarjetaParaUsar } from "./pagos";
 import { createWeekHelpers, toStr } from "./config";
 
 /* "Hoy" fijo: miercoles 2026-07-01 (dia 1 del mes, dia 3 de la semana).
@@ -226,5 +226,39 @@ describe("evolucionMSI", () => {
 
   it("sin planes regresa un mes en cero y no truena", () => {
     expect(evolucionMSI([], { hoy: HOY })).toHaveLength(1);
+  });
+});
+
+/* ============ que tarjeta usar ============ */
+describe("tarjetaParaUsar", () => {
+  const A = { id: "a", nombre: "A", activo: true, dia_corte: 27, dia_pago: 17, tope_uso: 1000 };
+  const B = { id: "b", nombre: "B", activo: true, dia_corte: 12, dia_pago: 4, tope_uso: 800 };
+  const sinTope = { id: "c", nombre: "C", activo: true, dia_corte: 6, dia_pago: 28, tope_uso: null };
+  const dia = (y, m, d) => new Date(y, m - 1, d);
+
+  it("fecha de pago segun el corte, incluso el mismo mes", () => {
+    expect(toStr(pagoDeCompra(A, dia(2026, 12, 27)))).toBe("2027-01-17");
+    expect(toStr(pagoDeCompra(A, dia(2026, 12, 28)))).toBe("2027-02-17");
+    expect(toStr(pagoDeCompra(sinTope, dia(2027, 1, 6)))).toBe("2027-01-28");
+  });
+
+  it("cambia de tarjeta en cada corte, tambien al cruzar el año", () => {
+    const u = tarjetaParaUsar([A, B, sinTope], [], dia(2026, 12, 30));
+    expect(u).toMatchObject({ inicio: "2026-12-28", fin: "2027-01-12", pago: "2027-02-17", cambio: "2027-01-13" });
+    expect([u.tarjeta.id, u.siguiente.id]).toEqual(["a", "b"]);
+    const v = tarjetaParaUsar([A, B], [], dia(2027, 1, 13));
+    expect(v).toMatchObject({ inicio: "2027-01-13", fin: "2027-01-27", pago: "2027-03-04", tope: 800 });
+    expect([v.tarjeta.id, v.siguiente.id]).toEqual(["b", "a"]);
+  });
+
+  it("suma solo las compras a credito de esa tarjeta en el periodo", () => {
+    const g = (fecha, monto, over = {}) => ({ fecha, monto, medio_pago: "credito", tarjeta_id: "a", ...over });
+    const gastos = [g("2026-12-28", 100), g("2026-12-30", 50), g("2026-12-27", 999), g("2026-12-30", 999, { tarjeta_id: "b" }), g("2026-12-30", 999, { medio_pago: "debito" })];
+    expect(tarjetaParaUsar([A, B], gastos, dia(2026, 12, 30)).usado).toBe(150);
+  });
+
+  it("con una sola tarjeta el periodo es su corte; sin topes no sugiere nada", () => {
+    expect(tarjetaParaUsar([A], [], dia(2026, 12, 30))).toMatchObject({ inicio: "2026-12-28", fin: "2027-01-27" });
+    expect(tarjetaParaUsar([sinTope], [], dia(2026, 12, 30))).toBeNull();
   });
 });
